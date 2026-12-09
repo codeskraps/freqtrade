@@ -154,6 +154,7 @@ def migrate_trades_and_orders_table(
     funding_fees = get_column_def(cols, "funding_fees", "0.0")
     funding_fee_running = get_column_def(cols, "funding_fee_running", "null")
     max_stake_amount = get_column_def(cols, "max_stake_amount", "stake_amount")
+    margin_adjustment = get_column_def(cols, "margin_adjustment", "0.0")
     record_version = get_column_def(cols, "record_version", "1")
 
     # If ticker-interval existed use that, else null.
@@ -209,7 +210,7 @@ def migrate_trades_and_orders_table(
             is_stop_loss_trailing,
             max_rate, min_rate, exit_reason, exit_order_status, strategy, enter_tag,
             timeframe, open_trade_value, close_profit_abs,
-            trading_mode, leverage, liquidation_price, is_short,
+            trading_mode, leverage, liquidation_price, margin_adjustment, is_short,
             interest_rate, funding_fees, funding_fee_running, realized_profit,
             amount_precision, price_precision, precision_mode, precision_mode_price, contract_size,
             max_stake_amount, record_version
@@ -237,7 +238,8 @@ def migrate_trades_and_orders_table(
             {strategy} strategy, {enter_tag} enter_tag, {timeframe} timeframe,
             {open_trade_value} open_trade_value, {close_profit_abs} close_profit_abs,
             {trading_mode} trading_mode, {leverage} leverage, {liquidation_price} liquidation_price,
-            {is_short} is_short, {interest_rate} interest_rate,
+            {margin_adjustment} margin_adjustment, {is_short} is_short,
+            {interest_rate} interest_rate,
             {funding_fees} funding_fees, {funding_fee_running} funding_fee_running,
             {realized_profit} realized_profit,
             {amount_precision} amount_precision, {price_precision} price_precision,
@@ -431,7 +433,7 @@ def check_migrate(engine: Engine, decl_base, previous_tables: list[str]) -> None
     # if ('orders' not in previous_tables
     # or not has_column(cols_orders, 'funding_fee')):
     migrating = False
-    if not has_column(cols_trades, "record_version"):
+    if not has_column(cols_trades, "margin_adjustment"):
         # if not has_column(cols_orders, "ft_order_tag"):
         migrating = True
         logger.info(

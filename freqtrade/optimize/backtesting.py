@@ -48,7 +48,10 @@ from freqtrade.ft_types import (
     BacktestResultType,
     get_BacktestResultType_default,
 )
-from freqtrade.leverage.liquidation_price import update_liquidation_prices
+from freqtrade.leverage.liquidation_price import (
+    removable_isolated_margin,
+    update_liquidation_prices,
+)
 from freqtrade.mixins import LoggingMixin
 from freqtrade.optimize.backtest_caching import get_strategy_run_id
 from freqtrade.optimize.optimize_reports import (
@@ -333,6 +336,9 @@ class Backtesting:
         """Load strategy into backtesting"""
         self.strategy: IStrategy = strategy
         strategy.dp = self.dataprovider
+        self._adjust_isolated_margin = self.exchange.uses_isolated_margin_adjustment(
+            strategy.ft_adjusts_isolated_margin
+        )
         # Attach Wallets to Strategy baseclass
         strategy.wallets = self.wallets
         # Set stoploss_on_exchange to false for backtesting,
@@ -722,6 +728,34 @@ class Backtesting:
             # This should not be reached...
             return row[OPEN_IDX]
 
+    def _check_isolated_margin_for_candle(
+        self, trade: LocalTrade, row: tuple, current_time: datetime
+    ) -> None:
+        """
+        The strategy's adjust_isolated_margin at the candle's open, before the candle's
+        exit and liquidation checks.
+        """
+        current_rate: float = row[OPEN_IDX]
+        amount = self.strategy._adjust_isolated_margin_internal(
+            trade=trade,  # type: ignore[arg-type]
+            current_time=current_time,
+            current_rate=current_rate,
+            current_profit=trade.calc_profit_ratio(current_rate),
+            max_add=self.wallets.get_free(self.config["stake_currency"]),
+            max_remove=removable_isolated_margin(trade, self.exchange, current_rate),
+        )
+        if not amount:
+            return
+        trade.margin_adjustment = (trade.margin_adjustment or 0.0) + amount
+        update_liquidation_prices(
+            trade,
+            exchange=self.exchange,
+            wallets=self.wallets,
+            stake_currency=self.config["stake_currency"],
+            dry_run=True,
+        )
+        self.wallets.update()
+
     def _check_adjust_trade_for_candle(
         self, trade: LocalTrade, row: tuple, current_time: datetime
     ) -> LocalTrade:
@@ -1006,6 +1040,9 @@ class Backtesting:
         # Check if we need to adjust our current positions
         if self.strategy.position_adjustment_enable:
             trade = self._check_adjust_trade_for_candle(trade, row, current_time)
+
+        if self._adjust_isolated_margin and trade.is_open and trade.has_open_position:
+            self._check_isolated_margin_for_candle(trade, row, current_time)
 
         if trade.is_open:
             enter = row[SHORT_IDX] if trade.is_short else row[LONG_IDX]

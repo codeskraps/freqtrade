@@ -972,6 +972,10 @@ class Telegram(RPCHandler):
                 # Adding liquidation only if it is not None
                 if liquidation := r.get("liquidation_price"):
                     lines.append(_kv("Liquidation", round_value(liquidation, 8)))
+                if margin_adjustment := r.get("margin_adjustment"):
+                    lines.append(
+                        _kv("Margin adjusted", f"{margin_adjustment:+.8g} {r['quote_currency']}")
+                    )
 
                 if (
                     r["stop_loss_abs"] != r["initial_stop_loss_abs"]

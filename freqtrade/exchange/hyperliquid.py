@@ -276,7 +276,9 @@ class Hyperliquid(Exchange):
 
         if self.margin_mode == MarginMode.ISOLATED:
             # Docs: margin_available (isolated) = isolated_margin - maintenance_margin_required
-            margin_available = stake_amount - maintenance_margin_required
+            # isolated_margin: the position's stake, adjusted by the strategy when given
+            # (wallet_balance from update_liquidation_prices, see adjust_isolated_margin)
+            margin_available = (wallet_balance or stake_amount) - maintenance_margin_required
         elif self.margin_mode == MarginMode.CROSS:
             # Docs: margin_available (cross) = account_value - maintenance_margin_required
             margin_available = wallet_balance - maintenance_margin_required

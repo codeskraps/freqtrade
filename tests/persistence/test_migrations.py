@@ -282,6 +282,7 @@ def test_migrate(mocker, default_conf, fee, caplog):
     )
     assert trade.close_profit_abs is None
     assert trade.stake_amount == trade.max_stake_amount
+    assert trade.margin_adjustment == 0.0
 
     orders = trade.orders
     assert len(orders) == 4

@@ -455,6 +455,9 @@ class LocalTrade:
     liquidation_price: float | None = None
     is_short: bool = False
     leverage: float = 1.0
+    # Margin added to (> 0) or removed from (< 0) an isolated position by the strategy's
+    # adjust_isolated_margin: the position's margin is stake_amount + margin_adjustment
+    margin_adjustment: float = 0.0
 
     # Margin trading properties
     interest_rate: float = 0.0
@@ -774,6 +777,7 @@ class LocalTrade:
             "leverage": self.leverage,
             "interest_rate": self.interest_rate,
             "liquidation_price": self.liquidation_price,
+            "margin_adjustment": self.margin_adjustment or 0.0,
             "is_short": self.is_short,
             "trading_mode": self.trading_mode,
             "funding_fees": self.funding_fees,
@@ -1673,6 +1677,7 @@ class LocalTrade:
             leverage=data["leverage"],
             interest_rate=data.get("interest_rate"),
             liquidation_price=data.get("liquidation_price"),
+            margin_adjustment=data.get("margin_adjustment") or 0.0,
             is_short=data["is_short"],
             trading_mode=data.get("trading_mode"),
             funding_fees=data.get("funding_fees"),
@@ -1801,6 +1806,7 @@ class Trade(ModelBase, LocalTrade):
     leverage: Mapped[float] = mapped_column(Float(), nullable=True, default=1.0)
     is_short: Mapped[bool] = mapped_column(nullable=False, default=False)
     liquidation_price: Mapped[float | None] = mapped_column(Float(), nullable=True)
+    margin_adjustment: Mapped[float] = mapped_column(Float(), nullable=True, default=0.0)
 
     # Margin Trading Properties
     interest_rate: Mapped[float] = mapped_column(Float(), nullable=False, default=0.0)
@@ -1963,15 +1969,18 @@ class Trade(ModelBase, LocalTrade):
     def total_open_trades_stakes() -> float:
         """
         Calculates total invested amount in open trades
-        in stake currency
+        in stake currency (with the margin adjustments of isolated positions)
         """
         if Trade.use_db:
             total_open_stake_amount = Trade.session.scalar(
-                select(func.sum(Trade.stake_amount)).filter(Trade.is_open.is_(True))
+                select(
+                    func.sum(Trade.stake_amount + func.coalesce(Trade.margin_adjustment, 0.0))
+                ).filter(Trade.is_open.is_(True))
             )
         else:
             total_open_stake_amount = sum(
-                t.stake_amount for t in LocalTrade.get_trades_proxy(is_open=True)
+                t.stake_amount + (t.margin_adjustment or 0.0)
+                for t in LocalTrade.get_trades_proxy(is_open=True)
             )
         return total_open_stake_amount or 0
 

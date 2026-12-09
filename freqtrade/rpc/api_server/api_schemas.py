@@ -398,6 +398,7 @@ class TradeSchema(BaseModel):
     leverage: float | None = None
     interest_rate: float | None = None
     liquidation_price: float | None = None
+    margin_adjustment: float | None = None
     funding_fees: float | None = None
     trading_mode: TradingMode | None = None
 

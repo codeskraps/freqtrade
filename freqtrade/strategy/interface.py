@@ -7,7 +7,7 @@ import logging
 from abc import ABC, abstractmethod
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from math import isinf, isnan
+from math import isfinite, isinf, isnan
 
 from pandas import DataFrame
 from pydantic import ValidationError
@@ -862,6 +862,87 @@ class IStrategy(ABC, HyperStrategyMixin):
         :return: A leverage amount, which is between 1.0 and max_leverage.
         """
         return 1.0
+
+    def adjust_isolated_margin(
+        self,
+        trade: Trade,
+        current_time: datetime,
+        current_rate: float,
+        current_profit: float,
+        liquidation_price: float | None,
+        max_add: float,
+        max_remove: float,
+        **kwargs,
+    ) -> float | None:
+        """
+        Add margin to an open isolated futures position, which moves its liquidation price away,
+        or remove margin from it, which frees stake currency and moves it closer.
+        Only called in futures mode with margin_mode isolated, and only if the strategy
+        implements it: every iteration in dry-run/live and every candle in backtesting,
+        for each open trade with a filled position.
+
+        For full documentation please go to https://www.freqtrade.io/en/latest/strategy-callbacks/
+
+        :param trade: trade object.
+        :param current_time: datetime object, containing the current datetime
+        :param current_rate: Current exit rate.
+        :param current_profit: Current profit (as ratio), calculated based on current_rate.
+        :param liquidation_price: The position's current liquidation price (None if unknown).
+        :param max_add: Free stake currency that can be added.
+        :param max_remove: Margin that can be removed: down to the margin of the position at
+                           the pair's maximum leverage, less an unrealized loss. The exchange
+                           has the final say.
+        :param **kwargs: Ensure to keep this here so updates to this won't break your strategy.
+        :return float: Margin in stake currency to add (positive) or remove (negative).
+                       None or 0: no change. trade.margin_adjustment holds the net adjustment.
+        """
+        return None
+
+    @property
+    def ft_adjusts_isolated_margin(self) -> bool:
+        """True if the strategy implements adjust_isolated_margin."""
+        func = getattr(self.adjust_isolated_margin, "__func__", self.adjust_isolated_margin)
+        return func is not IStrategy.adjust_isolated_margin
+
+    def _adjust_isolated_margin_internal(
+        self,
+        trade: Trade,
+        current_time: datetime,
+        current_rate: float,
+        current_profit: float,
+        max_add: float,
+        max_remove: float,
+    ) -> float:
+        """
+        Wrapper around adjust_isolated_margin: the margin to add (> 0) or remove (< 0),
+        limited to max_add and max_remove.
+        """
+        amount = strategy_safe_wrapper(
+            self.adjust_isolated_margin, default_retval=None, supress_error=True
+        )(
+            trade=trade,
+            current_time=current_time,
+            current_rate=current_rate,
+            current_profit=current_profit,
+            liquidation_price=trade.liquidation_price,
+            max_add=max_add,
+            max_remove=max_remove,
+        )
+        if not amount or not isfinite(amount):
+            return 0.0
+        max_add = max(max_add, 0.0)
+        max_remove = max(max_remove, 0.0)
+        if amount > 0 and amount > max_add:
+            logger.info(
+                f"{trade.pair}: margin to add {amount} limited to the free {max_add}.",
+            )
+            amount = max_add
+        elif amount < 0 and -amount > max_remove:
+            logger.info(
+                f"{trade.pair}: margin to remove {-amount} limited to {max_remove}.",
+            )
+            amount = -max_remove
+        return amount
 
     def informative_pairs(self) -> ListPairsWithTimeframes:
         """

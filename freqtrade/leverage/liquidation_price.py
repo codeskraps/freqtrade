@@ -58,7 +58,8 @@ def update_liquidation_prices(
                     amount=trade.amount,
                     stake_amount=trade.stake_amount,
                     leverage=trade.leverage,
-                    wallet_balance=trade.stake_amount,
+                    # The position's isolated margin: its stake plus the strategy's adjustments
+                    wallet_balance=trade.stake_amount + (trade.margin_adjustment or 0.0),
                 )
             )
         else:
@@ -67,3 +68,18 @@ def update_liquidation_prices(
             )
     except DependencyException:
         logger.warning("Unable to calculate liquidation price")
+
+
+def removable_isolated_margin(trade: LocalTrade, exchange: Exchange, current_rate: float) -> float:
+    """
+    Margin that can be removed from an isolated position: what it holds (stake plus the
+    strategy's adjustments, less an unrealized loss) above the margin of the position at the
+    pair's maximum leverage. The exchange checks its own limits when the margin is removed.
+    """
+    max_leverage = exchange.get_max_leverage(trade.pair, trade.stake_amount)
+    if not max_leverage or max_leverage <= 0 or not current_rate:
+        return 0.0
+    required = trade.amount * current_rate / max_leverage
+    unrealized_loss = min(trade.calc_profit(current_rate), 0.0)
+    margin = trade.stake_amount + (trade.margin_adjustment or 0.0) + unrealized_loss
+    return max(margin - required, 0.0)

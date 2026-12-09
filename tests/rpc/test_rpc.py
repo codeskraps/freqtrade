@@ -90,6 +90,7 @@ def test_rpc_trade_status(default_conf, ticker, fee, mocker) -> None:
         "leverage": 1.0,
         "interest_rate": 0.0,
         "liquidation_price": None,
+        "margin_adjustment": 0.0,
         "is_short": False,
         "funding_fees": 0.0,
         "trading_mode": TradingMode.SPOT,

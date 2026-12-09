@@ -20,6 +20,7 @@ Currently available callbacks:
 * [`adjust_trade_position()`](#adjust-trade-position)
 * [`adjust_entry_price()`](#adjust-entry-price)
 * [`leverage()`](#leverage-callback)
+* [`adjust_isolated_margin()`](#adjust-isolated-margin)
 * [`order_filled()`](#order-filled-callback)
 
 !!! Tip "Callback calling sequence"
@@ -1213,6 +1214,57 @@ class AwesomeStrategy(IStrategy):
 
 All profit calculations include leverage. Stoploss / ROI also include leverage in their calculation.
 Defining a stoploss of 10% at 10x leverage would trigger the stoploss with a 1% move to the downside.
+
+## Adjust isolated margin
+
+In futures mode with `margin_mode` `isolated`, `adjust_isolated_margin()` can add margin to an open position, which moves its liquidation price away from the market, or remove margin from it, which frees stake currency and moves the liquidation price closer.
+The leverage of the trade, its size and its profit do not change.
+
+It is called for every open trade with a filled position: on every iteration in dry-run and live, and at the open of every candle in backtesting (before that candle's exit and liquidation checks).
+Return the margin in stake currency to add (a positive value) or to remove (a negative value), or `None` to leave the position as it is.
+
+* A margin to add is limited to `max_add`, the free stake currency.
+* A margin to remove is limited to `max_remove`: the position may keep no less than its margin at the pair's maximum leverage, and an unrealized loss reduces what can be removed. The exchange checks its own limits when the margin is removed live, and a refused change is logged and skipped.
+* `trade.margin_adjustment` holds the net margin the strategy added (positive) or removed (negative), and `trade.liquidation_price` the liquidation price after it.
+
+The callback is only used if the strategy implements it, and only in futures mode with isolated margin.
+The exchange must support adding and removing margin (ccxt's `addMargin` and `reduceMargin`, for example Binance, OKX, Gate and Hyperliquid): Freqtrade refuses to start otherwise.
+
+``` python
+# Default imports
+
+class AwesomeStrategy(IStrategy):
+    def adjust_isolated_margin(self, trade: Trade, current_time: datetime, current_rate: float,
+                               current_profit: float, liquidation_price: float | None,
+                               max_add: float, max_remove: float, **kwargs) -> float | None:
+        """
+        Add margin to an open isolated futures position, which moves its liquidation price away,
+        or remove margin from it, which frees stake currency and moves it closer.
+
+        :param trade: trade object.
+        :param current_time: datetime object, containing the current datetime
+        :param current_rate: Current exit rate.
+        :param current_profit: Current profit (as ratio), calculated based on current_rate.
+        :param liquidation_price: The position's current liquidation price (None if unknown).
+        :param max_add: Free stake currency that can be added.
+        :param max_remove: Margin that can be removed.
+        :return float: Margin in stake currency to add (positive) or remove (negative).
+                       None or 0: no change.
+        """
+        if liquidation_price is None:
+            return None
+        # Keep a long's liquidation price at least 20% below the current price
+        if not trade.is_short and liquidation_price > current_rate * 0.8:
+            return min(trade.stake_amount * 0.25, max_add)
+        # Take the added margin back once the trade is in profit
+        if current_profit > 0.05 and trade.margin_adjustment > 0:
+            return -min(trade.margin_adjustment, max_remove)
+        return None
+```
+
+!!! Note "Partial exits"
+    Freqtrade keeps `trade.margin_adjustment` unchanged when a trade is partially exited, while exchanges may release part of an isolated position's margin with it.
+    Live, the liquidation price is read from the exchange; in dry-run and backtesting it is calculated with the full adjustment.
 
 ## Order filled Callback
 

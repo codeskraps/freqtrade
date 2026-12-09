@@ -4024,6 +4024,59 @@ class Exchange(LoggingMixin):
                 return tier["maxNotional"]
         return None
 
+    def uses_isolated_margin_adjustment(self, implemented: bool) -> bool:
+        """
+        Whether the strategy's adjust_isolated_margin callback is used: only in futures mode
+        with isolated margin. Raises there if the exchange cannot adjust a position's margin.
+        :param implemented: The strategy implements adjust_isolated_margin
+        """
+        if not implemented:
+            return False
+        if self.trading_mode != TradingMode.FUTURES or self.margin_mode != MarginMode.ISOLATED:
+            logger.info(
+                "adjust_isolated_margin is only used in futures mode with isolated margin: "
+                "not used."
+            )
+            return False
+        if not (self.exchange_has("addMargin") and self.exchange_has("reduceMargin")):
+            raise OperationalException(
+                f"{self.name} does not support adjusting the margin of isolated positions "
+                "(adjust_isolated_margin)."
+            )
+        return True
+
+    def adjust_isolated_margin(self, pair: str, amount: float) -> None:
+        """
+        Add margin to (amount > 0) or remove margin from (amount < 0) an isolated position.
+        Does nothing in dry-run. Not retried: the call is not idempotent.
+        :param pair: Pair of the position
+        :param amount: Margin in stake currency
+        """
+        if self._config["dry_run"] or not amount:
+            return
+        try:
+            if amount > 0:
+                res = self._api.add_margin(pair, amount)
+            else:
+                res = self._api.reduce_margin(pair, -amount)
+            self._log_exchange_response("adjust_isolated_margin", res)
+        except ccxt.DDoSProtection as e:
+            raise DDosProtection(e) from e
+        except ccxt.InsufficientFunds as e:
+            raise InsufficientFundsError(
+                f"Insufficient funds to add {amount} margin to {pair}. Message: {e}"
+            ) from e
+        except (ccxt.BadRequest, ccxt.OperationRejected) as e:
+            raise InvalidOrderException(
+                f"Could not adjust the margin of {pair} by {amount}. Message: {e}"
+            ) from e
+        except (ccxt.OperationFailed, ccxt.ExchangeError) as e:
+            raise TemporaryError(
+                f"Could not adjust margin due to {e.__class__.__name__}. Message: {e}"
+            ) from e
+        except ccxt.BaseError as e:
+            raise OperationalException(e) from e
+
     @retrier
     def _set_leverage(
         self,

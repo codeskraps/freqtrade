@@ -41,7 +41,10 @@ from freqtrade.exchange import (
     timeframe_to_seconds,
 )
 from freqtrade.exchange.exchange_types import CcxtOrder
-from freqtrade.leverage.liquidation_price import update_liquidation_prices
+from freqtrade.leverage.liquidation_price import (
+    removable_isolated_margin,
+    update_liquidation_prices,
+)
 from freqtrade.misc import safe_value_fallback, safe_value_fallback2
 from freqtrade.mixins import LoggingMixin
 from freqtrade.persistence import Order, PairLocks, Trade, init_db
@@ -118,6 +121,9 @@ class FreqtradeBot(LoggingMixin):
             validate_config_consistency(config)
             # Re-validate exchange compatibility
             self.exchange.validate_config(self.config)
+            self._adjust_isolated_margin = self.exchange.uses_isolated_margin_adjustment(
+                self.strategy.ft_adjusts_isolated_margin
+            )
 
             init_db(self.config["db_url"])
 
@@ -361,6 +367,10 @@ class FreqtradeBot(LoggingMixin):
         if self.strategy.position_adjustment_enable:
             with self._exit_lock:
                 self.process_open_trade_positions()
+
+        if self._adjust_isolated_margin:
+            with self._exit_lock:
+                self.process_isolated_margin()
 
         # Then looking for entry opportunities
         if self.state == State.RUNNING and ((free_trade_slots := self.get_free_open_trades()) > 0):
@@ -939,6 +949,51 @@ class FreqtradeBot(LoggingMixin):
                     logger.warning(
                         f"Unable to adjust position of trade for {trade.pair}: {exception}"
                     )
+
+    def process_isolated_margin(self) -> None:
+        """
+        Ask the strategy (adjust_isolated_margin) whether to add margin to or remove margin
+        from each open isolated position.
+        """
+        for trade in Trade.get_open_trades():
+            if not trade.has_open_position:
+                continue
+            try:
+                self.check_and_call_adjust_isolated_margin(trade)
+            except DependencyException as exception:
+                logger.warning(f"Unable to adjust the margin of {trade.pair}: {exception}")
+
+    def check_and_call_adjust_isolated_margin(self, trade: Trade) -> None:
+        current_rate = self.exchange.get_rate(
+            trade.pair, side="exit", is_short=trade.is_short, refresh=False
+        )
+        amount = self.strategy._adjust_isolated_margin_internal(
+            trade=trade,
+            current_time=datetime.now(UTC),
+            current_rate=current_rate,
+            current_profit=trade.calc_profit_ratio(current_rate),
+            max_add=self.wallets.get_free(self.config["stake_currency"]),
+            max_remove=removable_isolated_margin(trade, self.exchange, current_rate),
+        )
+        if not amount:
+            return
+        # Raises an ExchangeError (DependencyException) if the exchange refuses
+        self.exchange.adjust_isolated_margin(trade.pair, amount)
+        trade.margin_adjustment = (trade.margin_adjustment or 0.0) + amount
+        update_liquidation_prices(
+            trade,
+            exchange=self.exchange,
+            wallets=self.wallets,
+            stake_currency=self.config["stake_currency"],
+            dry_run=self.config["dry_run"],
+        )
+        Trade.commit()
+        logger.info(
+            f"{'Added' if amount > 0 else 'Removed'} {abs(amount)} {self.config['stake_currency']} "
+            f"margin {'to' if amount > 0 else 'from'} {trade}: added margin "
+            f"{trade.margin_adjustment}, liquidation price {trade.liquidation_price}."
+        )
+        self.wallets.update()
 
     def check_and_call_adjust_trade_position(self, trade: Trade):
         """

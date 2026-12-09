@@ -417,6 +417,38 @@ def leverage(
     return 1.0
 
 
+def adjust_isolated_margin(
+    self,
+    trade: Trade,
+    current_time: datetime,
+    current_rate: float,
+    current_profit: float,
+    liquidation_price: float | None,
+    max_add: float,
+    max_remove: float,
+    **kwargs,
+) -> float | None:
+    """
+    Add margin to (positive return) or remove margin from (negative return) an open isolated
+    futures position. Only called in futures mode with isolated margin.
+
+    For full documentation please go to https://www.freqtrade.io/en/latest/strategy-callbacks/
+
+    When not implemented by a strategy, the position's margin is never changed.
+
+    :param trade: trade object.
+    :param current_time: datetime object, containing the current datetime
+    :param current_rate: Current exit rate.
+    :param current_profit: Current profit (as ratio), calculated based on current_rate.
+    :param liquidation_price: The position's current liquidation price (None if unknown).
+    :param max_add: Free stake currency that can be added.
+    :param max_remove: Margin that can be removed.
+    :return float: Margin in stake currency to add (positive) or remove (negative).
+                   None or 0: no change.
+    """
+    return None
+
+
 def order_filled(
     self, pair: str, trade: Trade, order: Order, current_time: datetime, **kwargs
 ) -> None:

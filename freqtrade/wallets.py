@@ -120,7 +120,9 @@ class Wallets:
             # Backtest mode
             tot_profit = LocalTrade.bt_total_profit
         tot_profit += sum(trade.realized_profit for trade in open_trades)
-        tot_in_trades = sum(trade.stake_amount for trade in open_trades)
+        tot_in_trades = sum(
+            trade.stake_amount + (trade.margin_adjustment or 0.0) for trade in open_trades
+        )
         used_stake = 0.0
 
         if self._config.get("trading_mode", "spot") != TradingMode.FUTURES:
@@ -148,7 +150,7 @@ class Wallets:
                     position.pair,
                     position=position.amount,
                     leverage=position.leverage,
-                    collateral=position.stake_amount,
+                    collateral=position.stake_amount + (position.margin_adjustment or 0.0),
                     side=position.trade_direction,
                 )
 
