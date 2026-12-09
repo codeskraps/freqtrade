@@ -8,11 +8,11 @@ The bots, strategies and configs live in a separate repo, the bots repo
 (private, local `~/Repos/freqtrade`). Paths written `bots:<path>` are in
 that repo.
 
-Status (2026-12-09): items 1, 2, 3a, 3b, can-short, backtest speed, isolated margin and the backtest part of 5 done.
+Status (2026-12-09): items 1, 2, 3a, 3b, can-short, backtest speed, isolated margin, 5a and 5b done.
 Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv,
 test runner, image build and the sats test-bed procedure are in `CLAUDE.md` and `fork/`. The **sats dry run runs the
-fork image** (deploys in `bots:docs/SATS_SERVER.md`); the live bot stays on stock Freqtrade. Left: 4 (the hedge) and
-5b's exit sets (its entry sets are done).
+fork image** (deploys in `bots:docs/SATS_SERVER.md`); the live bot stays on stock Freqtrade. Left: 4 (the hedge), and
+before 5b goes live, the Hyperliquid order-polling load (5b, "Not in these commits").
 
 ## Summary
 
@@ -23,7 +23,7 @@ fork image** (deploys in `bots:docs/SATS_SERVER.md`); the live bot stays on stoc
 | 3 | No stoploss, and the minimum order rounded up to the size step | Fork | Small to medium |
 | 4 | Hedge book: HYPE spot long + HYPE perp short, kept outside Freqtrade's trades | Fork + strategy | 1 to 1.5 weeks |
 | 5 | Backtest: several ladder adds per candle | Fork | Small, done |
-| 5 | Resting limit-order sets (entries, take-profits) | Fork | Large, in progress |
+| 5 | Resting limit-order sets (entries, take-profits) | Fork | Large, done |
 | - | Shorts follow `can_short` in the API and force entries | Fork | Small, done |
 | - | Backtest speed: closed-trade profit as a running total | Fork | Small, done |
 | - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
@@ -222,7 +222,7 @@ two candles later, +$45.9 against +$0.7). Live places one add per loop, so in a 
 the lower bound and 10 the upper bound (what resting all adds at once, the live part of 5, would get). Runs take
 about 50-60 min each with the fork venv.
 
-### 5b. Resting limit-order sets (entries done, exits next)
+### 5b. Resting limit-order sets (done)
 
 Entry sets done (2026-12-09, commit `strategy: resting entry order sets (resting_entry_orders)`): the shared parts are
 in `freqtrade/strategy/resting_orders.py` (`LimitOrder`, `RestingOrderTracker`: when each trade was last reconciled,
@@ -234,6 +234,34 @@ docs example). Not on sats: no strategy uses it yet. Choices made while building
 does not limit resting orders (a ladder rests far from the price); `confirm_trade_entry` runs for the order that
 creates the trade only; a market add from `adjust_trade_position` still cancels the set (stock), and the next
 reconcile places it again.
+
+Exit sets done (2026-12-09, commit `strategy: resting exit order sets (resting_exit_orders)`). Same tracker, now per
+side; live `process_resting_orders` (was `process_resting_entry_orders`) reconciles exits, then entries; backtest
+`_resting_orders_for_candle` (was `_resting_entries_for_candle`). Docs: `strategy-callbacks.md#resting-exit-orders`
+(with an example tested in `tests/optimize/test_backtest_resting_exit_orders.py`). Tests:
+`tests/freqtradebot/test_resting_exit_orders.py`, `tests/optimize/test_backtest_resting_exit_orders.py`. Changes
+from the design below, found while building it:
+
+- **A new column after all**: `Order.ft_resting` (migration on the orders table). Without it, after a restart a
+  resting take-profit cannot be told from a stock exit order, and a stock exit order must stop the reconcile (the
+  trade is exiting). Entry orders of a set are marked too. Replaced or timed-out resting orders are left out of
+  `canceled_exit_order_count`, which is how they do not count toward `exit_timeout_count`.
+- `execute_trade_exit(resting=True)` skips `handle_similar_open_order` (it would cancel the other take-profits),
+  `cancel_stoploss_on_exchange` (the stoploss stays while take-profits rest), `custom_exit_price` and the
+  `_exit_reason_cache`. `confirm_trade_exit` is already skipped for partial exits.
+- `trade.exit_reason` is set from the filled order's tag (each placement sets it, so it held the last placed one).
+- When a fill closes the trade, `_update_trade_after_fill` cancels its other open resting orders directly
+  (`cancel_order_with_result`, reason `"cancelled, trade closed"`), not through `handle_cancel_enter`, which would
+  recalculate the closed trade. A fill of such an order between the close and the cancel is only logged.
+- The backtester keys "new candle" on the main candle (`timeframe_to_prev_date`), so with `--timeframe-detail` it
+  does not reconcile on every detail candle (the entry sets did); a fill still makes the next detail candle
+  reconcile. A take-profit below the candle's low (above the high for shorts) fills at the low (high), as
+  `custom_exit_price` does. A strategy with stock entries keeps the stock order (entry fill, then exit check).
+- Take-profits the exchange would refuse are left out by one check shared by live and backtesting
+  (`split_refused_exits`): amount 0 after precision, stake below the pair's minimum
+  (`get_min_pair_stake_amount(pair, price, 0.0, leverage)`), or a position left below the minimum once it and the
+  take-profits closer to the price fill (stock's partial-exit rule). Stock itself only checks the remaining position
+  for partial exits, so a too-small partial exit fills in its backtests and is refused live.
 
 Want: several limit orders resting on one trade at once, entries (a ladder of adds, several first-entry prices) and
 exits (a take-profit ladder). Written for upstream, not for LadderFlip: LadderFlip moves to it later.
