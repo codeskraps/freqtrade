@@ -697,9 +697,11 @@ class FreqtradeBot(LoggingMixin):
         :return: True if the trade was deleted, False otherwise
         """
         try:
-            orders = self.exchange.fetch_orders(
-                trade.pair, trade.open_date_utc - timedelta(seconds=10)
+            # The first order may predate open_date (open_date_from_fill)
+            since = min(
+                [trade.open_date_utc, *(o.order_date_utc for o in trade.orders if o.order_date)]
             )
+            orders = self.exchange.fetch_orders(trade.pair, since - timedelta(seconds=10))
             prev_exit_reason = trade.exit_reason
             prev_trade_state = trade.is_open
             prev_trade_amount = trade.amount
@@ -2602,6 +2604,10 @@ class FreqtradeBot(LoggingMixin):
 
     def _update_trade_after_fill(self, trade: Trade, order: Order, send_msg: bool) -> Trade:
         if order.status in constants.NON_OPEN_EXCHANGE_STATES:
+            if order.ft_order_side == trade.entry_side and self.config.get(
+                "open_date_from_fill", False
+            ):
+                trade.set_open_date_from_entry_fill()
             strategy_safe_wrapper(self.strategy.order_filled, supress_error=True)(
                 pair=trade.pair, trade=trade, order=order, current_time=datetime.now(UTC)
             )

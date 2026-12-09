@@ -541,6 +541,14 @@ class LocalTrade:
             return min(filled_date)
         return None
 
+    def set_open_date_from_entry_fill(self) -> None:
+        """
+        Moves open_date to the first entry fill (open_date_from_fill), so the trade's age
+        counts from when the position opened, not from when its first order was placed.
+        """
+        if (first_fill := self.date_entry_fill_utc) and first_fill != self.open_date_utc:
+            self.open_date = first_fill
+
     @property
     def open_date_utc(self):
         return self.open_date.replace(tzinfo=UTC)

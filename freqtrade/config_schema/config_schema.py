@@ -892,6 +892,13 @@ class FtConfig(_ConfigModel):
             "have no fill yet."
         ),
     )
+    open_date_from_fill: bool = Field(
+        default=False,
+        description=(
+            "Set a trade's open date to its first entry fill instead of the placement of "
+            "its first entry order, live and in backtesting."
+        ),
+    )
     cancel_open_orders_on_exit: bool = Field(
         default=False, description="Cancel open orders when exiting."
     )

@@ -822,6 +822,10 @@ class Backtesting:
         """
         if order and self._get_order_filled(order.ft_price, row):
             order.close_bt_order(current_date, trade)
+            if order.ft_order_side == trade.entry_side and self.config.get(
+                "open_date_from_fill", False
+            ):
+                trade.set_open_date_from_entry_fill()
             self._run_funding_fees(trade, current_date, force=True)
             strategy_safe_wrapper(self.strategy.order_filled, supress_error=True)(
                 pair=trade.pair,
