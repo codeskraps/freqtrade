@@ -922,6 +922,8 @@ The combined stake currently allocated to the position is held in `trade.stake_a
 !!! Warning "Backtesting"
     During backtesting this callback is called for each candle in `timeframe` or `timeframe_detail`, so run-time performance will be affected.
     This can also cause deviating results between live and backtesting, since backtesting can adjust the trade only once per candle, whereas live could adjust the trade multiple times per candle.
+    For strategies whose additional entries rest at their own price levels (a ladder of limit orders below the price, for example), `backtest_adjustments_per_candle` lets backtesting call `adjust_trade_position()` again after each adjustment entry that filled within the candle: a candle that reaches three levels then fills three entries, as live would. These further adjustments run after the candle's exit checks: the exit at the candle's open does not see them.
+    Leave it at `1` for strategies that add on every call while a condition holds (e.g. a market entry while the trade is at a loss): they would add up to `backtest_adjustments_per_candle` times at the same price.
 
 ### Increase position
 

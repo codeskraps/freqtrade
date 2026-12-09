@@ -239,6 +239,9 @@ class Backtesting:
         # strategies which define "can_short=True" will fail to load in Spot mode.
         self._can_short = self.trading_mode != TradingMode.SPOT
         self._position_stacking: bool = self.config.get("position_stacking", False)
+        self._adjustments_per_candle: int = max(
+            int(self.config.get("backtest_adjustments_per_candle", 1)), 1
+        )
         self.enable_protections: bool = self.config.get("enable_protections", False)
         migrate_data(config, self.exchange)
 
@@ -1038,6 +1041,7 @@ class Backtesting:
         self._run_funding_fees(trade, current_time)
 
         # Check if we need to adjust our current positions
+        entries = trade.nr_of_successful_entries
         if self.strategy.position_adjustment_enable:
             trade = self._check_adjust_trade_for_candle(trade, row, current_time)
 
@@ -1060,7 +1064,29 @@ class Backtesting:
                 t = self._get_exit_for_signal(trade, row, exit_, current_time)
                 if t:
                     return t
+
+        if self.strategy.position_adjustment_enable and self._adjustments_per_candle > 1:
+            self._adjust_again_within_candle(trade, row, current_time, entries)
         return None
+
+    def _adjust_again_within_candle(
+        self, trade: LocalTrade, row: tuple, current_time: datetime, entries: int
+    ) -> None:
+        """
+        Live can adjust a trade several times within one candle. With
+        backtest_adjustments_per_candle > 1, adjust the trade again after each adjustment entry
+        that filled within this candle. This runs after the exit check: these fills happen later
+        in the candle than its open, so they can only lead to an exit from the next candle on.
+        """
+        for _ in range(self._adjustments_per_candle - 1):
+            if (
+                not trade.is_open
+                or trade.has_open_orders
+                or trade.nr_of_successful_entries == entries
+            ):
+                return
+            entries = trade.nr_of_successful_entries
+            trade = self._check_adjust_trade_for_candle(trade, row, current_time)
 
     def _run_funding_fees(self, trade: LocalTrade, current_time: datetime, force: bool = False):
         """Calculate funding fees if necessary and add them to the trade."""

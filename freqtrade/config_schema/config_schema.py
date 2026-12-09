@@ -899,6 +899,15 @@ class FtConfig(_ConfigModel):
             "its first entry order, live and in backtesting."
         ),
     )
+    backtest_adjustments_per_candle: int = Field(
+        default=1,
+        ge=1,
+        description=(
+            "Maximum number of position adjustments per candle in backtesting. After an "
+            "adjustment entry fills within the candle, adjust_trade_position is called "
+            "again, up to this many times."
+        ),
+    )
     cancel_open_orders_on_exit: bool = Field(
         default=False, description="Cancel open orders when exiting."
     )
