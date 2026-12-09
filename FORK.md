@@ -22,6 +22,7 @@ code, no features yet); the live bot stays on stock Freqtrade.
 | 4 | Hedge book: HYPE spot long + HYPE perp short, kept outside Freqtrade's trades | Fork + strategy | 1 to 1.5 weeks |
 | 5 | Multiple limit orders per pair | Fork | Large |
 | - | Shorts follow `can_short` in the API and force entries | Fork | Small, done |
+| - | Backtest speed: closed-trade profit as a running total | Fork | Small, done |
 | - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
 | - | Add margin to isolated positions | Fork | Medium, optional |
 | - | Trade count shows more trades than wins + losses | FreqDroid | Small |
@@ -208,6 +209,17 @@ and a force entry with side short opened one, past the strategy. Now `short_allo
 (webserver mode, with no bot, keeps the trading-mode check), a short force entry is refused, and Telegram's `/help`
 lists `/forceshort` only when the strategy can short. No setting: stock behaviour here is a bug, and a good first
 upstream pull request. Tests in `tests/rpc/test_rpc_can_short.py`. Not deployed yet.
+
+## Backtest speed: closed-trade profit
+
+Done (2026-12-09, commit `persistence: backtests read the closed-trade profit from a running total`). In backtests,
+`Trade.get_total_closed_profit()` summed every closed trade on each call, and `wallets.get_starting_balance()` calls it
+for every stake calculation: quadratic in the trade count (81% of a 7-year LadderFlip exit-research run, measured by
+the research session's `LFX._budget` workaround in `bots:user_data/strategies/ladder_flip_exit_research.py`, which can
+go once the research runs on the fork). Now a running total kept as trades close, with `sum()`'s compensated
+summation, so values are bit-identical (`tests/persistence/test_bt_total_profit.py`). Checked on LadderFlip5k
+2025-01-01..07-01: the same 1245 trades in every column, 254 s -> 246 s; the saving grows with the trade count (the
+stock sum costs 0.2 ms a call at 10k closed trades). No setting: results do not change. Upstream candidate.
 
 ## Crypto and HIP-3 in one pairlist
 
