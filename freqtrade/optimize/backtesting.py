@@ -9,6 +9,7 @@ from collections import defaultdict
 from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timedelta
+from math import isclose
 from typing import TYPE_CHECKING
 
 from numpy import isnan, nan
@@ -39,6 +40,7 @@ from freqtrade.exceptions import DependencyException, OperationalException
 from freqtrade.exchange import (
     amount_to_contract_precision,
     price_to_precision,
+    timeframe_to_prev_date,
     timeframe_to_seconds,
 )
 from freqtrade.exchange.exchange import TICK_SIZE, Exchange
@@ -79,7 +81,11 @@ from freqtrade.strategy.resting_orders import (
     LimitOrder,
     RestingOrderTracker,
     entry_key,
+    exit_key,
+    nearest_entries_first,
     resting_entry_set,
+    resting_exit_set,
+    split_refused_exits,
 )
 from freqtrade.strategy.strategy_wrapper import strategy_safe_wrapper
 from freqtrade.util import FtPrecise, dt_now, get_progress_tracker
@@ -996,10 +1002,11 @@ class Backtesting:
         close_rate: float,
         amount: float,
         exit_reason: str | None,
+        resting: bool = False,
     ) -> LocalTrade | None:
         self.order_id_counter += 1
         exit_candle_time = sell_row[DATE_IDX].to_pydatetime()
-        order_type = self.strategy.order_types["exit"]
+        order_type = "limit" if resting else self.strategy.order_types["exit"]
         # Precision may have changed since the trade was opened
         precision_price, precision_mode_price = self.get_pair_precision(
             trade.pair, exit_candle_time
@@ -1013,7 +1020,9 @@ class Backtesting:
             trade.contract_size,
         )
 
-        if self.handle_similar_order(trade, close_rate, amount, trade.exit_side, exit_candle_time):
+        if not resting and self.handle_similar_order(
+            trade, close_rate, amount, trade.exit_side, exit_candle_time
+        ):
             return None
 
         order = Order(
@@ -1037,6 +1046,7 @@ class Backtesting:
             remaining=amount,
             cost=amount * close_rate * (1 + self.fee),
             ft_order_tag=exit_reason,
+            ft_resting=resting,
         )
         order._trade_bt = trade
         trade.orders.append(order)
@@ -1482,8 +1492,11 @@ class Backtesting:
             elif (
                 oc is None
                 and not (
-                    self.strategy._ft_resting_entry_orders
-                    and order.ft_order_side == trade.entry_side
+                    order.ft_resting
+                    or (
+                        self.strategy._ft_resting_entry_orders
+                        and order.ft_order_side == trade.entry_side
+                    )
                 )
                 and self.check_order_replace(trade, order, current_time, row)
             ):
@@ -1685,7 +1698,10 @@ class Backtesting:
         if orders is None:
             return self._enter_trade(pair, row, direction)
         wanted = resting_entry_set(orders, pair, self.strategy.position_adjustment_enable)
-        return self._place_resting_entries(pair, row, direction, None, wanted)
+        trade = self._place_resting_entries(pair, row, direction, None, wanted)
+        if trade is not None:
+            self._resting.mark_seen(trade, timeframe_to_prev_date(self.timeframe, current_time))
+        return trade
 
     def _place_resting_entries(
         self,
@@ -1716,12 +1732,14 @@ class Backtesting:
                 rejected.append(limit_order)
                 continue
             trade = new
+            trade.orders[-1].ft_resting = True
             if limit_order.tag is not None:
                 trade.orders[-1].ft_order_tag = limit_order.tag
             self._resting.placed(trade, trade.orders[-1], entry_key(trade, limit_order))
         if trade is not None:
-            self._resting.set_rejected(trade, [entry_key(trade, o) for o in rejected])
-            self._resting.mark_seen(trade, row[DATE_IDX].to_pydatetime())
+            self._resting.set_rejected(
+                trade, trade.entry_side, [entry_key(trade, o) for o in rejected]
+            )
             self.wallets.update()
         return trade
 
@@ -1729,10 +1747,7 @@ class Backtesting:
         self, trade: LocalTrade, row: tuple, current_time: datetime
     ) -> None:
         """Make the trade's open entry orders match resting_entry_orders, as live does."""
-        if not self._resting.due(trade, current_time):
-            return
         if trade.has_open_position and not self.strategy.position_adjustment_enable:
-            self._resting.mark_seen(trade, current_time)
             return
         orders = strategy_safe_wrapper(self.strategy.resting_entry_orders, default_retval=None)(
             pair=trade.pair,
@@ -1744,39 +1759,119 @@ class Backtesting:
             entry_tag=trade.enter_tag,
         )
         if orders is None:
-            self._resting.mark_seen(trade, current_time)
             return
         wanted = resting_entry_set(orders, trade.pair, self.strategy.position_adjustment_enable)
         open_entries = [o for o in trade.orders if o.ft_is_open and o.side == trade.entry_side]
-        if self._resting.same(trade, wanted, open_entries):
-            self._resting.mark_seen(trade, current_time)
+        keys = [entry_key(trade, o) for o in wanted]
+        diff = self._resting.diff(trade, trade.entry_side, keys, open_entries)
+        if diff is None:
             return
-        for order in open_entries:
+        cancel, missing = diff
+        for order in cancel:
             self.canceled_entry_orders += 1
             del trade.orders[trade.orders.index(order)]
-        self._place_resting_entries(trade.pair, row, trade.trade_direction, trade, wanted)
+        place = nearest_entries_first([wanted[i] for i in missing], trade.is_short)
+        self._place_resting_entries(trade.pair, row, trade.trade_direction, trade, place)
         if not trade.has_open_orders and trade.nr_of_successful_entries == 0:
             # Nothing could be placed and nothing filled: as a failed replacement
             self.canceled_trade_entries += 1
             LocalTrade.remove_bt_trade(trade)
         self.wallets.update()
 
-    def _resting_entries_for_candle(
+    def _reconcile_resting_exits(
         self, trade: LocalTrade, row: tuple, current_time: datetime
     ) -> None:
-        """
-        Steps 3. and 4. of the backtest loop with resting_entry_orders. The exit check at the
-        candle's open sees the trade as it was before this candle; then the entry orders are
-        reconciled, and every open entry order the candle reaches fills, the best price first.
-        Fills of this candle count for exits from the next candle on.
-        """
-        if trade.has_open_position:
-            self._check_trade_exit(trade, row, current_time)  # Place exit order if necessary
-        if not trade.is_open or any(o.side == trade.exit_side for o in trade.open_orders):
+        """Make the trade's open resting exit orders match resting_exit_orders, as live does."""
+        if not trade.has_open_position:
             return
-        self._reconcile_resting_entries(trade, row, current_time)
-        if trade not in LocalTrade.bt_trades_open_pp[trade.pair]:
+        orders = strategy_safe_wrapper(self.strategy.resting_exit_orders, default_retval=None)(
+            trade=trade,  # type: ignore[arg-type]
+            current_time=current_time,
+            current_rate=row[OPEN_IDX],
+            current_profit=trade.calc_profit_ratio(row[OPEN_IDX]),
+        )
+        if orders is None:
             return
+        wanted = resting_exit_set(orders, trade)
+        open_exits = [
+            o for o in trade.orders if o.ft_is_open and o.side == trade.exit_side and o.ft_resting
+        ]
+        keys = [exit_key(trade, o) for o in wanted]
+        diff = self._resting.diff(trade, trade.exit_side, keys, open_exits)
+        if diff is None:
+            return
+        cancel, missing = diff
+        for order in cancel:
+            self.canceled_exit_orders += 1
+            del trade.orders[trade.orders.index(order)]
+        allowed, refused = split_refused_exits(
+            trade,
+            wanted,
+            lambda price: self.exchange.get_min_pair_stake_amount(
+                trade.pair, price, 0.0, trade.leverage
+            ),
+        )
+        place = [wanted[i] for i in missing if any(wanted[i] is o for o in allowed)]
+        for limit_order in place:
+            # A limit order on the wrong side of the candle would fill at once: as for
+            # custom_exit_price, it fills at the candle's low (long) or high (short).
+            price = (
+                min(limit_order.price, row[HIGH_IDX])
+                if trade.is_short
+                else max(limit_order.price, row[LOW_IDX])
+            )
+            self._exit_trade(
+                trade,
+                row,
+                price,
+                limit_order.amount or 0.0,
+                limit_order.tag or "resting_exit",
+                resting=True,
+            )
+            self._resting.placed(trade, trade.orders[-1], exit_key(trade, limit_order))
+        self._resting.set_rejected(trade, trade.exit_side, [exit_key(trade, o) for o in refused])
+
+    def _fill_resting_exits(self, trade: LocalTrade, row: tuple, current_time: datetime) -> None:
+        """
+        Fill the resting exit orders the candle reaches, the best price first. The one that
+        exits the rest of the position closes the trade and cancels its other open orders.
+        """
+        exits = sorted(
+            (o for o in trade.orders if o.ft_is_open and o.side == trade.exit_side),
+            key=lambda o: o.ft_price,
+            reverse=trade.is_short,
+        )
+        for order in exits:
+            if not self._try_close_open_order(order, trade, current_time, row):
+                continue
+            trade.exit_reason = order.ft_order_tag
+            amount = amount_to_contract_precision(
+                trade.amount,
+                trade.amount_precision,
+                self.exchange.precisionMode,
+                trade.contract_size,
+            )
+            if order.safe_amount_after_fee < amount and not isclose(
+                order.safe_amount_after_fee, amount, abs_tol=constants.MATH_CLOSE_PREC
+            ):
+                trade.recalc_trade_from_orders()
+                self.wallets.update()
+                continue
+            for open_order in trade.open_orders:
+                if open_order.side == trade.entry_side:
+                    self.canceled_entry_orders += 1
+                else:
+                    self.canceled_exit_orders += 1
+                del trade.orders[trade.orders.index(open_order)]
+            trade.close_date = current_time
+            trade.close(order.ft_price, show_msg=False)
+            LocalTrade.close_bt_trade(trade)
+            self.wallets.update()
+            self.run_protections(trade.pair, current_time, trade.trade_direction)
+            return
+
+    def _fill_resting_entries(self, trade: LocalTrade, row: tuple, current_time: datetime) -> None:
+        """Fill every open entry order the candle reaches, the best price first."""
         entries = sorted(
             (o for o in trade.orders if o.ft_is_open and o.side == trade.entry_side),
             key=lambda o: o.ft_price,
@@ -1788,12 +1883,50 @@ class Backtesting:
         if filled:
             self.wallets.update()
 
+    def _resting_orders_for_candle(
+        self, trade: LocalTrade, row: tuple, current_time: datetime
+    ) -> None:
+        """
+        Steps 3. and 4. of the backtest loop with resting order sets. The exit check at the
+        candle's open sees the trade as it was before this candle (with resting entry orders;
+        a stock entry order fills first, as usual). Then, on a new candle or after a fill
+        (as live), the resting exit orders are reconciled and the ones the candle reaches
+        fill, with the position as at the open; then the entry orders, the same way.
+        Fills of resting entry orders count for exits from the next candle on.
+        """
+        if not self.strategy._ft_resting_entry_orders:
+            order = trade.select_order(trade.entry_side, is_open=True)
+            if self._try_close_open_order(order, trade, current_time, row):
+                self.wallets.update()
+        if trade.has_open_position:
+            self._check_trade_exit(trade, row, current_time)  # Place exit order if necessary
+        if not trade.is_open or any(
+            o.side == trade.exit_side and not o.ft_resting for o in trade.open_orders
+        ):
+            return  # exiting (step 5.)
+        candle = timeframe_to_prev_date(self.timeframe, current_time)
+        due = self._resting.due(trade, candle)
+        if due:
+            if self.strategy._ft_resting_exit_orders:
+                self._reconcile_resting_exits(trade, row, current_time)
+            # Seen before the fills: a fill makes the next (detail) candle reconcile again
+            self._resting.mark_seen(trade, candle)
+        if self.strategy._ft_resting_exit_orders:
+            self._fill_resting_exits(trade, row, current_time)
+            if not trade.is_open:
+                return
+        if self.strategy._ft_resting_entry_orders:
+            if due:
+                self._reconcile_resting_entries(trade, row, current_time)
+            if trade in LocalTrade.bt_trades_open_pp[trade.pair]:
+                self._fill_resting_entries(trade, row, current_time)
+
     def _check_entries_and_exits(
         self, trade: LocalTrade, row: tuple, current_time: datetime
     ) -> None:
         """Steps 3. and 4. of the backtest loop."""
-        if self.strategy._ft_resting_entry_orders:
-            self._resting_entries_for_candle(trade, row, current_time)
+        if self.strategy._ft_resting_entry_orders or self.strategy._ft_resting_exit_orders:
+            self._resting_orders_for_candle(trade, row, current_time)
             return
 
         # 3. Process entry orders.
@@ -1858,7 +1991,7 @@ class Backtesting:
 
             # 5. Process exit orders.
             order = trade.select_order(trade.exit_side, is_open=True)
-            if order:
+            if order and not order.ft_resting:
                 self._process_exit_order(order, trade, current_time, row, pair)
 
         if exiting_dir and len(LocalTrade.bt_trades_open_pp[pair]) == 0:

@@ -99,7 +99,7 @@ def test_entry_signal_places_the_set_and_fills_what_the_candle_reaches(
     assert [o.ft_order_tag for o in trade.orders] == ["first", "sig"]
     assert _open(trade) == [1.9, 2.0]  # placed, not filled yet
 
-    backtesting._resting_entries_for_candle(trade, row, _time(row))
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
 
     assert calls.call_count == 1  # placed this candle: not reconciled again
     assert _filled(trade) == [2.0]
@@ -123,11 +123,11 @@ def test_ladder_fills_every_reached_level_best_first(default_conf, fee, mocker) 
     _strategy_orders(mocker, backtesting, _ladder)
     row = _row(4, 2.1, 2.2, 1.95)
     trade = backtesting._enter_resting_orders(PAIR, row, "long")
-    backtesting._resting_entries_for_candle(trade, row, _time(row))
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
     assert _filled(trade) == [2.0]
 
     row = _row(5, 2.0, 2.05, 1.7)
-    backtesting._resting_entries_for_candle(trade, row, _time(row))
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
 
     assert _filled(trade) == [2.0, 1.9, 1.8]
     assert _open(trade) == [1.6]
@@ -136,25 +136,33 @@ def test_ladder_fills_every_reached_level_best_first(default_conf, fee, mocker) 
 
     # Next candle: the set (1.6) equals the open orders, nothing is replaced
     row = _row(6, 1.75, 1.8, 1.7)
-    backtesting._resting_entries_for_candle(trade, row, _time(row))
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
     assert backtesting.canceled_entry_orders == 0
     assert _open(trade) == [1.6]
 
 
-def test_changed_set_replaces_all_orders(default_conf, fee, mocker) -> None:
+def test_changed_set_replaces_only_the_difference(default_conf, fee, mocker) -> None:
     backtesting = _backtesting(default_conf, fee, mocker)
     wanted = {"orders": [LimitOrder(1.9, 50.0), LimitOrder(1.8, 30.0)]}
     _strategy_orders(mocker, backtesting, lambda trade: wanted["orders"])
     row = _row(4, 2.1, 2.2, 2.05)
     trade = backtesting._enter_resting_orders(PAIR, row, "long")
-    backtesting._resting_entries_for_candle(trade, row, _time(row))
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
     assert _open(trade) == [1.8, 1.9]
+    first = next(o for o in trade.open_orders if o.ft_price == 1.9)
+
+    wanted["orders"] = [LimitOrder(1.9, 50.0), LimitOrder(1.85, 30.0)]
+    row = _row(5, 2.1, 2.2, 2.05)
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
+    assert backtesting.canceled_entry_orders == 1  # only 1.8 moved
+    assert _open(trade) == [1.85, 1.9]
+    assert first in trade.open_orders  # kept, with its order date
 
     wanted["orders"] = [LimitOrder(1.95, 50.0)]
-    row = _row(5, 2.1, 2.2, 2.05)
-    backtesting._resting_entries_for_candle(trade, row, _time(row))
+    row = _row(6, 2.1, 2.2, 2.05)
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
 
-    assert backtesting.canceled_entry_orders == 2
+    assert backtesting.canceled_entry_orders == 3
     assert _open(trade) == [1.95]
     assert trade in LocalTrade.bt_trades_open_pp[PAIR]
 
@@ -168,7 +176,7 @@ def test_empty_set_removes_an_unfilled_trade(default_conf, fee, mocker) -> None:
     wanted["orders"] = []
 
     row = _row(5, 2.1, 2.2, 2.05)
-    backtesting._resting_entries_for_candle(trade, row, _time(row))
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
 
     assert trade not in LocalTrade.bt_trades_open_pp[PAIR]
     assert backtesting.canceled_trade_entries == 1
@@ -185,16 +193,16 @@ def test_exit_at_the_open_does_not_see_this_candles_fills(default_conf, fee, moc
     backtesting.strategy.custom_exit = custom_exit
     row = _row(4, 2.1, 2.2, 1.95)
     trade = backtesting._enter_resting_orders(PAIR, row, "long")
-    backtesting._resting_entries_for_candle(trade, row, _time(row))
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
 
     row = _row(5, 2.0, 2.05, 1.7)  # fills 1.9 and 1.8: 3 entries
-    backtesting._resting_entries_for_candle(trade, row, _time(row))
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
     assert trade.nr_of_successful_entries == 3
     assert trade.is_open
     assert _open(trade) == [1.6]
 
     row = _row(6, 1.95, 2.0, 1.9)  # the exit at this candle's open
-    backtesting._resting_entries_for_candle(trade, row, _time(row))
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
     exits = [o for o in trade.orders if o.ft_order_side == "sell"]
     assert len(exits) == 1
     assert exits[0].ft_price == pytest.approx(1.95)
@@ -233,7 +241,7 @@ def test_entry_above_the_candle_is_capped_at_its_high(default_conf, fee, mocker)
     row = _row(4, 2.1, 2.2, 2.05)
 
     trade = backtesting._enter_resting_orders(PAIR, row, "long")
-    backtesting._resting_entries_for_candle(trade, row, _time(row))
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
 
     assert _filled(trade) == [2.2]
 
@@ -244,9 +252,9 @@ def test_timed_out_order_is_placed_again(default_conf, fee, mocker) -> None:
     _strategy_orders(mocker, backtesting, _ladder)
     row = _row(4, 2.1, 2.2, 1.95)
     trade = backtesting._enter_resting_orders(PAIR, row, "long")
-    backtesting._resting_entries_for_candle(trade, row, _time(row))
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
     row = _row(5, 2.1, 2.2, 2.05)  # places the adds, reaches none
-    backtesting._resting_entries_for_candle(trade, row, _time(row))
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
     first_ids = {o.order_id for o in trade.orders if o.ft_is_open}
     assert _open(trade) == [1.6, 1.8, 1.9]
 
@@ -254,7 +262,7 @@ def test_timed_out_order_is_placed_again(default_conf, fee, mocker) -> None:
     assert backtesting.manage_open_orders(trade, _time(row), row) is False  # the trade stays
     assert backtesting.timedout_entry_orders == 3
     assert _open(trade) == []
-    backtesting._resting_entries_for_candle(trade, row, _time(row))
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
 
     assert _open(trade) == [1.6, 1.8, 1.9]
     assert first_ids.isdisjoint(o.order_id for o in trade.orders if o.ft_is_open)
@@ -288,7 +296,7 @@ def test_documented_example(default_conf, fee, mocker) -> None:
     ]
     trade = backtesting._enter_resting_orders(PAIR, rows[0], "long")
     for row in rows:
-        backtesting._resting_entries_for_candle(trade, row, _time(row))
+        backtesting._resting_orders_for_candle(trade, row, _time(row))
 
     assert _filled(trade) == pytest.approx([1.98, 1.98 * 0.97, 1.98 * 0.94], rel=1e-6)
     assert _open(trade) == pytest.approx([1.98 * 0.91], rel=1e-6)

@@ -20,6 +20,7 @@ Currently available callbacks:
 * [`adjust_trade_position()`](#adjust-trade-position)
 * [`adjust_entry_price()`](#adjust-entry-price)
 * [`resting_entry_orders()`](#resting-entry-orders)
+* [`resting_exit_orders()`](#resting-exit-orders)
 * [`leverage()`](#leverage-callback)
 * [`adjust_isolated_margin()`](#adjust-isolated-margin)
 * [`order_filled()`](#order-filled-callback)
@@ -1187,16 +1188,20 @@ All remaining behavior is identical to `adjust_order_price()`.
 ## Resting entry orders
 
 `resting_entry_orders()` lets a strategy keep several entry limit orders resting on one trade, for example a ladder of additional entries below the price, or several prices for the first entry.
-The callback returns the whole set of orders that should rest, as a list of `LimitOrder(price, stake, tag)`, and Freqtrade makes the trade's open entry orders match it ("all or nothing"):
+The callback returns the whole set of orders that should rest, as a list of `LimitOrder(price, stake, tag)`, and Freqtrade makes the trade's open entry orders match it.
+Open orders and the set are matched by price and amount (after the exchange's precision; an order by what it was requested as):
 
-* the open entry orders are the same as the set (price and amount, after the exchange's precision): nothing happens.
-* they differ: all open entry orders of the trade are cancelled and the set is placed.
+* an open order that matches an order of the set stays as it is (with its tag and its order date, which timeouts count from).
+* open orders that match none are cancelled, then the orders of the set without an open order are placed, the ones closest to the price first. When the balance runs out, the orders left out are the far ones.
+
+So moving one level cancels and places one order, and the other orders keep resting.
+If an order fills while the others are being cancelled, nothing is placed, and the set is checked again on the next loop.
 
 The callback is called on an entry signal with `trade=None`, where its orders open the trade (in place of `custom_entry_price()` and `custom_stake_amount()`), and then for each open trade on every new candle and right after any fill of the trade.
 Returning `None` keeps the open orders as they are (on an entry signal: one order, as without this callback). An empty list cancels all open entry orders; a trade without any fill is then removed.
 
 A strategy that implements this callback manages the entry orders of its trades with it: `adjust_entry_price()` and `max_entry_position_adjustment` do not apply to them, and their prices are not limited by `custom_price_max_distance_ratio`.
-Order timeouts (`unfilledtimeout`, `check_entry_timeout()`) still apply: a timed out order is placed again by the next reconciliation, as part of the set. A trade whose orders all time out before any fill is removed, as without this callback.
+Order timeouts (`unfilledtimeout`, `check_entry_timeout()`) still apply: a timed out order is placed again by the next reconciliation. A trade whose orders all time out before any fill is removed, as without this callback.
 More than one order needs `position_adjustment_enable`, as the further orders are additional entries; without it, only the first order is used.
 Each order goes through the usual checks (minimum and maximum stake, available balance). An order that cannot be placed is left out (and logged), and does not cause the set to be replaced again.
 
@@ -1239,16 +1244,73 @@ class DigDeeperStrategy(IStrategy):
         ]
 ```
 
-A filled order leaves both the set and the open orders, so it does not cause a replacement. A changed set replaces all open entry orders at once.
+A filled order leaves both the set and the open orders, so it does not cause a replacement. A changed set replaces only the orders that changed.
 
 !!! Warning "Exchange limits"
     Each resting order is polled with its own request, and reserves margin or balance on the exchange from its placement.
     Several trades with many resting orders each can hit the exchange's rate limits.
+    Keep the set stable: a stake or amount that changes with each candle (for example one derived from the wallet balance) replaces that order each time.
 
 !!! Note "Backtesting"
     In backtesting, the set is placed and reconciled at the same moments (on the entry signal, on each candle), and every resting entry order the candle reaches fills, the best price first.
     The exit check at the candle's open runs before these fills: entries filled within a candle count for exits from the next candle on.
     An entry order above the candle's high (below the low for shorts) is placed at the high (low), as for other entry orders.
+
+## Resting exit orders
+
+`resting_exit_orders()` lets a strategy keep several exit limit orders (take-profits) resting on one trade, each for a part of the position.
+It works like [resting entry orders](#resting-entry-orders): the callback returns the whole set of exit orders that should rest, as a list of `LimitOrder(price, amount=..., tag)`, and Freqtrade makes the trade's open resting exit orders match it the same way: orders that match the set (price and amount, after the exchange's precision) stay, the others are cancelled, and the missing ones are placed.
+
+* `amount` is in the base currency, as `trade.amount`. Together the orders are capped at `trade.amount`: the order that goes past it is reduced to what is left, and the ones after it are left out (and logged).
+* `tag` becomes the order's tag and, once the order fills, the trade's `exit_reason`. Without a tag, it is `resting_exit`.
+* The callback is called for each trade with a position (a filled entry), on every new candle and right after any fill of the trade, unless another exit order of the trade is open. Returning `None` keeps the open orders as they are; an empty list cancels them.
+* An order below the trade's amount is a partial exit. The order that fills the rest of the position closes the trade, and the trade's other open resting orders (entry orders from `resting_entry_orders()` included) are cancelled.
+* In futures mode, the orders are reduce-only.
+* An order is left out (and logged) when its amount is 0 after the exchange's precision, when its stake is below the pair's minimum stake, or when the position left after it and the take-profits closer to the price fill would be below the minimum (as for partial exits of `adjust_trade_position()`). These checks are the same in dry-run, live and backtesting, and an order left out does not cause the set to be replaced again.
+
+Other exits work as usual and take precedence: a stoploss, ROI, an exit signal or `custom_exit()` cancels the resting exit orders (as any open order of the trade) and exits the whole position.
+A stoploss on exchange stays in place while the resting exit orders rest.
+
+`custom_exit_price()`, `adjust_exit_price()` and `confirm_trade_exit()` do not apply to resting exit orders.
+Order timeouts (`unfilledtimeout`, `check_exit_timeout()`) still apply: a timed out order is placed again by the next reconciliation, and does not count toward `exit_timeout_count`. Neither do the orders cancelled to be replaced.
+
+``` python
+# Default imports
+from freqtrade.strategy import LimitOrder
+
+class LadderedTakeProfitStrategy(IStrategy):
+
+    def resting_exit_orders(self, trade: Trade, current_time: datetime, current_rate: float,
+                            current_profit: float, **kwargs) -> list[LimitOrder] | None:
+        """
+        :param trade: trade object.
+        :param current_time: datetime object, containing the current datetime
+        :param current_rate: Current rate using exit pricing.
+        :param current_profit: Current profit (as ratio), calculated based on current_rate.
+        :return list[LimitOrder] or None: The orders that should rest.
+        """
+        # A third of the position at 2%, 4% and 6% above the average entry price.
+        # trade.amount shrinks with each filled take-profit: size them from the amount
+        # held before the first one filled.
+        exits = trade.select_filled_orders(trade.exit_side)
+        held = trade.amount + sum(o.safe_filled for o in exits)
+        filled = {o.ft_order_tag for o in exits}
+        return [
+            LimitOrder(
+                price=trade.open_rate * (1 + 0.02 * k), amount=held / 3, tag=f"tp{k}"
+            )
+            for k in (1, 2, 3)
+            if f"tp{k}" not in filled
+        ]
+```
+
+The last take-profit's amount may be a little more than what is left after the others: it is capped at `trade.amount`, so the position closes completely.
+When the position grows (an additional entry fills), the callback is called again, and the take-profits whose amount changed are replaced.
+
+!!! Note "Backtesting"
+    In backtesting, the set is placed and reconciled at the same moments as live (on each candle and after a fill), after the exit check at the candle's open.
+    The resting exit orders the candle reaches then fill, the best price first, with the position as at the candle's open; then resting entry orders, if any.
+    An exit order below the candle's low (above the high for shorts) fills at the low (high).
 
 ## Leverage Callback
 

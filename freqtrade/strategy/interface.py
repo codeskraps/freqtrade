@@ -750,6 +750,47 @@ class IStrategy(ABC, HyperStrategyMixin):
         """The strategy manages its entry orders with resting_entry_orders."""
         return type(self).resting_entry_orders is not IStrategy.resting_entry_orders
 
+    def resting_exit_orders(
+        self,
+        trade: Trade,
+        current_time: datetime,
+        current_rate: float,
+        current_profit: float,
+        **kwargs,
+    ) -> list[LimitOrder] | None:
+        """
+        Resting exit orders: the exit limit orders (take-profits) that should rest for a trade
+        with an open position. Freqtrade compares them with the trade's open resting exit
+        orders. When they differ, it cancels them all and places these.
+        Called for each trade with an open position on every new candle and after any fill
+        of the trade, unless another exit order of the trade is open.
+        The orders are partial exits while they are below the trade's amount; together they
+        are capped at it. When the last one fills, the trade closes and its remaining open
+        orders are cancelled.
+        Other exits (stoploss, ROI, exit signals, custom_exit) cancel them, as any open order.
+        adjust_exit_price does not apply to them, and their timeouts do not count toward
+        `unfilledtimeout.exit_timeout_count`.
+
+        For full documentation please go to https://www.freqtrade.io/en/stable/strategy-callbacks/
+
+        When not implemented by a strategy, returns None
+
+        :param trade: trade object.
+        :param current_time: datetime object, containing the current datetime
+        :param current_rate: Current rate using exit pricing.
+        :param current_profit: Current profit (as ratio), calculated based on current_rate.
+        :param **kwargs: Ensure to keep this here so updates to this won't break your strategy.
+        :return list[LimitOrder] or None: The orders that should rest, each with price and
+                       amount (in base currency, as trade.amount), and optionally a tag.
+                       An empty list cancels the resting exit orders. None keeps them.
+        """
+        return None
+
+    @property
+    def _ft_resting_exit_orders(self) -> bool:
+        """The strategy places take-profit orders with resting_exit_orders."""
+        return type(self).resting_exit_orders is not IStrategy.resting_exit_orders
+
     def adjust_entry_price(
         self,
         trade: Trade,

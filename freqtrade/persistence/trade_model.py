@@ -115,6 +115,8 @@ class Order(ModelBase):
     # Fee if paid in base currency
     ft_fee_base: Mapped[float | None] = mapped_column(Float(), nullable=True)
     ft_order_tag: Mapped[str | None] = mapped_column(String(CUSTOM_TAG_MAX_LENGTH), nullable=True)
+    # Placed by a resting order set (resting_entry_orders / resting_exit_orders)
+    ft_resting: Mapped[bool | None] = mapped_column(nullable=True, default=False)
 
     @property
     def order_date_utc(self) -> datetime:
@@ -1041,7 +1043,9 @@ class LocalTrade:
             [
                 o
                 for o in self.orders
-                if o.ft_order_side == self.exit_side and o.status in CANCELED_EXCHANGE_STATES
+                if o.ft_order_side == self.exit_side
+                and o.status in CANCELED_EXCHANGE_STATES
+                and not o.ft_resting  # replaced resting orders did not fail
             ]
         )
 
