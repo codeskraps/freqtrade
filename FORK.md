@@ -16,7 +16,7 @@ code, no features yet); the live bot stays on stock Freqtrade.
 
 | Step | Item | Where | Effort |
 |---|---|---|---|
-| 1 | Graceful stop: adds keep running while paused, unfilled first entries are cancelled | Fork | Small |
+| 1 | Graceful stop: adds keep running while paused, unfilled first entries are cancelled | Fork | Small, done |
 | 2 | Trade time counts from the first fill | Fork | Small |
 | 3 | No stoploss, and the minimum order rounded up to the size step | Fork | Small to medium |
 | 4 | Hedge book: HYPE spot long + HYPE perp short, kept outside Freqtrade's trades | Fork + strategy | 1 to 1.5 weeks |
@@ -47,6 +47,12 @@ code, no features yet); the live bot stays on stock Freqtrade.
   less to carry.
 
 ## 1. Graceful stop
+
+Done (2026-12-09, commit `freqtradebot: graceful pause keeps adds running (graceful_pause)`), not deployed. Setting
+`"graceful_pause": true`. While paused, `check_and_call_adjust_trade_position` lets adds through, and `process()` calls
+`cancel_unfilled_entries()` after `manage_open_orders()` each loop: it cancels (reason `PAUSED`) the entry orders of
+trades with no filled entry, so those trades are deleted. The `/pause` reply says so. Tests:
+`tests/freqtradebot/test_graceful_pause.py`. Backtests have no pause, so nothing changes there.
 
 Want: stop opening new positions, keep managing the open ones, adds and trims included.
 
