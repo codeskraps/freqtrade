@@ -14,6 +14,7 @@ there as `bots:<path>`. The strategy is `bots:user_data/strategies/ladder_flip.p
 |---|---|---|
 | `origin` | private git server | the fork; push here |
 | `upstream` | `https://github.com/freqtrade/freqtrade.git` | fetch tags and releases only (push URL is `DISABLED`) |
+| `github` | `https://github.com/codeskraps/freqtrade.git` (public GitHub fork) | branches for upstream pull requests only |
 
 - Branch **`codeskraps`**, based on an upstream release **tag** (now `2026.11`), not on `develop`. It is a short stack
   of commits: the fork setup (FORK.md, this file, `fork/`), then **one commit per feature**.
@@ -24,6 +25,10 @@ there as `bots:<path>`. The strategy is `bots:user_data/strategies/ladder_flip.p
   `git push --force-with-lease origin codeskraps`. Never force-push without `--with-lease`.
 - Commit identity is `dev@codeskraps.com`, set by the git config. No Claude attribution lines.
 - Commit messages: `<area>: <what>`, e.g. `freqtradebot: graceful pause keeps adds running (graceful_pause)`.
+- Upstream PRs: one local branch `pr/<name>` per change, cut from `upstream/develop`, upstream commit style
+  (`fix: ...`, `feat: ...`), pushed to `github`. Push over HTTPS as `codeskraps`: `GH_TOKEN=$(gh auth token --user codeskraps) git -c credential.helper=
+  -c 'credential.helper=!f(){ echo username=codeskraps; echo "password=$GH_TOKEN"; }; f' push github
+  pr/<name>:<branch>`. PR descriptions are the user's own words (upstream rule), stating AI use.
 - Items 1-3 of FORK.md may go upstream as pull requests, so write them in upstream's style (below) and keep each
   commit self-contained (code + tests + docs).
 
