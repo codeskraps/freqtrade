@@ -17,7 +17,7 @@ code, no features yet); the live bot stays on stock Freqtrade.
 | Step | Item | Where | Effort |
 |---|---|---|---|
 | 1 | Graceful stop: adds keep running while paused, unfilled first entries are cancelled | Fork | Small, done |
-| 2 | Trade time counts from the first fill | Fork | Small |
+| 2 | Trade time counts from the first fill | Fork | Small, done |
 | 3 | No stoploss, and the minimum order rounded up to the size step | Fork | Small to medium |
 | 4 | Hedge book: HYPE spot long + HYPE perp short, kept outside Freqtrade's trades | Fork + strategy | 1 to 1.5 weeks |
 | 5 | Multiple limit orders per pair | Fork | Large |
@@ -73,6 +73,17 @@ Change, behind one setting (for example `graceful_pause: true`):
 `initial_state: "paused"` keeps the pause across restarts (the config schema allows `running`, `paused`, `stopped`).
 
 ## 2. Trade time from the first fill
+
+Done (2026-12-09, commit `freqtradebot: trade open date from the first entry fill (open_date_from_fill)`), not
+deployed. Setting `"open_date_from_fill": true`. On an entry fill, `LocalTrade.set_open_date_from_entry_fill()` sets
+`open_date` to the earliest filled entry (`date_entry_fill_utc`): live in `_update_trade_after_fill`, in backtests in
+`_try_close_open_order`. Readers checked: ROI (`interface.py` trade_dur), durations, RPC, reports move with it as
+wanted; unfilled timeouts use the order's own date; funding fees use `date_last_filled_utc`; protections use
+`close_date`. One reader needed a fix: `handle_onexchange_order` fetched exchange orders from `open_date`, now from the
+first order. Known effects: a first entry filled in parts counts from its last fill once closed (the order's
+`lastTradeTimestamp`); `--export signals` takes the candle before the fill. Open trades from before the deploy move on
+their next entry fill. Tests: `tests/freqtradebot/test_open_date_from_fill.py`. LadderFlip can then drop its
+`fill_ms` custom data and use `trade.open_date_utc`.
 
 Want: a trade's age counts from its first fill, not from when its first limit order was placed.
 
