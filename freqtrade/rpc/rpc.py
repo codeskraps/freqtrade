@@ -1029,6 +1029,13 @@ class RPC:
                 )
             }
 
+        if self._freqtrade.config.get("graceful_pause", False):
+            return {
+                "status": (
+                    "paused, no new trades will open from now: open trades keep their adds, "
+                    "unfilled first entries are cancelled. Run /start to enable entries."
+                )
+            }
         return {
             "status": "paused, no more entries will occur from now. Run /start to enable entries."
         }

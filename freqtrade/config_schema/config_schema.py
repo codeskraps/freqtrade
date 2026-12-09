@@ -884,6 +884,14 @@ class FtConfig(_ConfigModel):
     dry_run_wallet: float | dict[Annotated[str, Field(pattern=r"^[a-zA-Z0-9]+$")], float] = Field(
         default=DRY_RUN_WALLET, description="Initial wallet balance for dry run mode."
     )
+    graceful_pause: bool = Field(
+        default=False,
+        description=(
+            "While paused (/pause, /stopentry, initial_state paused), keep position "
+            "adjustment entries (adds) running and cancel the entry orders of trades that "
+            "have no fill yet."
+        ),
+    )
     cancel_open_orders_on_exit: bool = Field(
         default=False, description="Cancel open orders when exiting."
     )

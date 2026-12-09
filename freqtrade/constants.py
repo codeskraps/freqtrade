@@ -215,6 +215,7 @@ CANCEL_REASON = {
     "REPLACE": "cancelled to be replaced by new limit order",
     "REPLACE_FAILED": "failed to replace order, deleting Trade",
     "USER_CANCEL": "user requested order cancel",
+    "PAUSED": "cancelled, bot paused (graceful_pause)",
 }
 
 # List of pairs with their timeframes

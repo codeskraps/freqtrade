@@ -272,6 +272,9 @@ Prevents the bot from opening new trades by changing the state to `paused`.
 Open trades will continue to be managed according to their regular rules (ROI/exit signals, stop-loss, etc.).
 Note that position adjustment remains active, but only on the exit side — meaning that when the bot is `paused`, it can only reduce the position size of open trades.
 
+With `graceful_pause` set to `true` in the configuration, a paused bot keeps managing open trades completely: position adjustment can also add to them.
+Trades whose first entry order has not filled yet are cancelled (and removed, as on an entry timeout), so a resting entry cannot open a new position while paused. A partly filled first entry is a position and stays open.
+
 After this, give the bot time to close off open trades (can be checked via `/status table`).
 Once all positions are closed, run `/stop` to completely stop the bot.
 

@@ -343,6 +343,8 @@ class FreqtradeBot(LoggingMixin):
         with self._exit_lock:
             # Check for exchange cancellations, timeouts and user requested replace
             self.manage_open_orders()
+            if self._graceful_pause:
+                self.cancel_unfilled_entries()
 
         # Protect from collisions with force_exit.
         # Without this, freqtrade may try to recreate stoploss_on_exchange orders
@@ -971,7 +973,7 @@ class FreqtradeBot(LoggingMixin):
         )
 
         if stake_amount is not None and stake_amount > 0.0:
-            if self.state == State.PAUSED:
+            if self.state == State.PAUSED and not self._graceful_pause:
                 logger.debug("Position adjustment aborted because the bot is in PAUSED state")
                 return
 
@@ -2000,6 +2002,33 @@ class FreqtradeBot(LoggingMixin):
 
                 elif order["side"] == trade.exit_side:
                     self.handle_cancel_exit(trade, order, open_order, reason)
+
+    @property
+    def _graceful_pause(self) -> bool:
+        """
+        Paused with graceful_pause: no new trades, but open trades keep their adds
+        and first entries without a fill are cancelled.
+        """
+        return self.state == State.PAUSED and self.config.get("graceful_pause", False)
+
+    def cancel_unfilled_entries(self) -> None:
+        """
+        Cancel the entry orders of open trades that have no fill yet.
+        Fully cancelled first entries delete their trade, as on a timeout.
+        A trade with any fill (also a partially filled open order) is a position and stays.
+        """
+        for trade in Trade.get_open_trades():
+            if not trade.has_open_orders:
+                continue
+            if any(
+                (o.filled or 0) > 0 for o in trade.orders if o.ft_order_side == trade.entry_side
+            ):
+                continue
+            logger.info(f"Bot paused (graceful_pause): cancelling the unfilled entry of {trade}.")
+            self.cancel_open_orders_of_trade(
+                trade, [trade.entry_side], constants.CANCEL_REASON["PAUSED"]
+            )
+        Trade.commit()
 
     def cancel_all_open_orders(self) -> None:
         """
