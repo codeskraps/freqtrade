@@ -9,7 +9,8 @@ The bots, strategies and configs live in a separate repo, the bots repo
 that repo.
 
 Status: **set up, no features yet** (2026-12-09). Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv, test runner, image build and the sats test-bed
-procedure are in `CLAUDE.md` and `fork/`. Nothing is deployed.
+procedure are in `CLAUDE.md` and `fork/`. The **sats dry run runs the fork image** since 2026-12-09 (stock 2026.11
+code, no features yet); the live bot stays on stock Freqtrade.
 
 ## Summary
 
@@ -35,9 +36,9 @@ procedure are in `CLAUDE.md` and `fork/`. Nothing is deployed.
 - Image: `fork/Dockerfile`, `FROM freqtradeorg/freqtrade:<tag>` with the patched `freqtrade/` package copied
   over the stock one, so the dependencies stay the official ones. Built on the server itself (`fork/deploy-sats.sh`:
   only a copy layer), or `fork/build.sh --amd64` here.
-- Deploy: `bots:deploy/sats/docker-compose.yml` and
-  the live bot's compose file use `freqtradeorg/freqtrade:stable` today.
-  Point them at the fork image, the sats dry run first, the live bot after.
+- Deploy: `bots:deploy/sats/docker-compose.yml` runs `freqtrade-fork:latest` (since 2026-12-09);
+  the live bot's compose file still uses `freqtradeorg/freqtrade:stable`. Each feature goes to the sats
+  dry run first, the live bot after, and the live bot only when the user says so.
 - Tests: Freqtrade's own test suite: `fork/test.sh` in the local venv, `fork/test.sh --docker` in the official image
   plus the test tools of `requirements-dev.txt`. Each feature adds tests next to the ones it changes.
 - Upstream: items 1, 2 and 3 are general enough to offer as pull requests later. Every one accepted is a commit
