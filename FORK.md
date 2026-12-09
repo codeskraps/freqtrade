@@ -8,9 +8,11 @@ The bots, strategies and configs live in a separate repo, the bots repo
 (private, local `~/Repos/freqtrade`). Paths written `bots:<path>` are in
 that repo.
 
-Status: **3a and 3b done, not deployed** (2026-12-09). Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv, test runner, image build and the sats test-bed
-procedure are in `CLAUDE.md` and `fork/`. The **sats dry run runs the fork image** since 2026-12-09 (stock 2026.11
-code, no features yet); the live bot stays on stock Freqtrade.
+Status (2026-12-09): items 1, 2, 3a, 3b, can-short, backtest speed, isolated margin and the backtest part of 5 done.
+Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv,
+test runner, image build and the sats test-bed procedure are in `CLAUDE.md` and `fork/`. The **sats dry run runs the
+fork image** (deploys in `bots:docs/SATS_SERVER.md`); the live bot stays on stock Freqtrade. Left: 4 (the hedge) and the
+live part of 5.
 
 ## Summary
 
@@ -20,7 +22,8 @@ code, no features yet); the live bot stays on stock Freqtrade.
 | 2 | Trade time counts from the first fill | Fork | Small, done |
 | 3 | No stoploss, and the minimum order rounded up to the size step | Fork | Small to medium |
 | 4 | Hedge book: HYPE spot long + HYPE perp short, kept outside Freqtrade's trades | Fork + strategy | 1 to 1.5 weeks |
-| 5 | Multiple limit orders per pair | Fork | Large |
+| 5 | Backtest: several ladder adds per candle | Fork | Small, done |
+| 5 | Live: multiple limit orders per pair | Fork | Large, deferred |
 | - | Shorts follow `can_short` in the API and force entries | Fork | Small, done |
 | - | Backtest speed: closed-trade profit as a running total | Fork | Small, done |
 | - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
@@ -186,6 +189,41 @@ re-fetched, see the copytrade README).
 
 Want: several resting limit orders on one trade at once (the ladder's adds resting at their levels).
 
+Split in two (2026-12-09): the backtest gap is done (5a, below); live multi-order (the rest of this section) is
+deferred until live logs show adds missed in fast wicks. Live already places the next add within one loop
+(`process_throttle_secs` 5) of the previous fill: `process()` runs `manage_open_orders`, then
+`process_open_trade_positions`.
+
+### 5a. Backtest: several adjustments per candle (done)
+
+Done (2026-12-09, commit `optimize: several position adjustments per backtest candle
+(backtest_adjustments_per_candle)`). Setting `backtest_adjustments_per_candle` (default 1, stock): after an
+adjustment entry fills within the candle, `adjust_trade_position` is called again, up to that many times
+(`Backtesting._adjust_again_within_candle`, called from `_check_trade_exit`). The further adjustments run **after**
+the candle's exit checks: the exit at the candle's open must not see fills from its low. A first version ran them
+before the exit check and turned LadderFlip's 32% into 68%, nearly all from trades that filled a whole ladder on a
+wick and exited at the same candle's open (PUMP 2026-08-22 05:10). Stock keeps that bias for its one adjustment.
+Only for strategies whose adds rest at their own levels; one that adds on every call would add N times at one price.
+Tests in `tests/optimize/test_backtest_adjustments_per_candle.py`.
+
+LadderFlip5k, `config_ladder_flip_5k_backtest.json`, 2025-01-01 to 2026-11-01, fee 0.045%, setting 1 vs 10:
+
+| | 1 (stock) | 10 |
+|---|---|---|
+| Trades | 6460 | 6515 |
+| Total profit | 31.98% | 40.48% |
+| Profit factor | 4.15 | 5.45 |
+| Drawdown (equity) | 1.06% | 0.66% |
+| Drawdown (wallet balance) | 7.33% | 7.43% |
+| Trades with 10 entries | 19 | 32 |
+
+The gain is from crash candles where every level fills (AAVE 2026-08-22 05:10: 10 entries in the candle, exit
+two candles later, +$45.9 against +$0.7). Live places one add per loop, so in a fast wick it gets fewer: setting 1 is
+the lower bound and 10 the upper bound (what resting all adds at once, the live part of 5, would get). Runs take
+about 50-60 min each with the fork venv.
+
+### 5b. Live: multiple limit orders (deferred)
+
 Today:
 
 - The trade model already keeps a list of orders (`Trade.open_orders`, `has_open_orders`), and
@@ -195,7 +233,7 @@ Today:
   (`freqtradebot.py:2018`), which cancels all open entry and exit orders when the new one differs.
 - `adjust_trade_position` returns one `(stake, tag)`; `adjust_order_price` returns one price for one order.
 - The backtester fills only the latest open entry order per candle (`backtest_loop`, step 3,
-  `select_order(entry_side, is_open=True)`). This is the "one ladder add per 5m candle" limit in `bots:CLAUDE.md`.
+  `select_order(entry_side, is_open=True)`). This was the "one ladder add per 5m candle" limit in `bots:CLAUDE.md`; 5a lifts it for ladders that place the next add after each fill.
 - Also: `handle_cancel_enter` (deletes the trade when the only order is cancelled), stake reserved for open orders in
   the wallet, RPC and FreqUI (about 10 places), notifications.
 
@@ -215,8 +253,8 @@ Upstream: the old issues freqtrade/freqtrade#3702 and freqtrade/freqtrade#1519 a
 which the maintainer declined. Several orders on one trade is a different request. Open an issue with this API
 before a pull request.
 
-Cheaper for the backtest gap alone: `--timeframe-detail 1m` checks adds every minute, at a large memory cost (a full
-2020-2026 run already peaks around 7 GB).
+Cheaper for the backtest gap alone was `--timeframe-detail 1m` (adds every minute, at a large memory cost: a full
+2020-2026 run already peaks around 7 GB); 5a replaces it.
 
 ## Shorts follow can_short
 
