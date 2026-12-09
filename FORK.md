@@ -8,7 +8,7 @@ The bots, strategies and configs live in a separate repo, the bots repo
 (private, local `~/Repos/freqtrade`). Paths written `bots:<path>` are in
 that repo.
 
-Status: **3a done, 3b next** (2026-12-09). Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv, test runner, image build and the sats test-bed
+Status: **3a and 3b done, not deployed** (2026-12-09). Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv, test runner, image build and the sats test-bed
 procedure are in `CLAUDE.md` and `fork/`. The **sats dry run runs the fork image** since 2026-12-09 (stock 2026.11
 code, no features yet); the live bot stays on stock Freqtrade.
 
@@ -114,7 +114,18 @@ entry is covered because its kept stake is re-validated at the new price. Tests 
 (`*_round_to_step*`). With it on, LadderFlip's `_exchange_min` can go; its +10% buffer is then Freqtrade's 5%
 `amount_reserve_percent`, at the order's own price. Not deployed yet.
 
-**3b, `stoploss = None`: next.**
+**3b, `stoploss = None`: done** (2026-12-09, commit `strategy: allow stoploss = None`). No config setting: the
+strategy opts in by setting `stoploss = None`, every numeric stoploss behaves as before. A trade without a stop has
+`stop_loss = 0` (`Trade.has_stop_loss` False), Freqtrade's existing "not set yet" state. Covered: stop checks (live and
+backtest), `custom_stoploss` on stopless trades (shorts included), the stop re-applied after entry fills (it would have
+put a stop at the entry price, since `stop_loss_pct` defaults to 0.0), the minimum stake, startup re-initialisation
+(clears the old placeholder stops of open trades), `stoploss_on_exchange` refused, API / Telegram / reports. Tests in
+`tests/strategy/test_stoploss_none.py`, docs in `docs/stoploss.md` ("No Stop Loss"). Not deployed yet.
+
+**LadderFlip after 3a + 3b** (bots repo, once the fork image with both runs on sats): `stoploss = None` instead of
+-0.99, drop `NO_STOPLOSS_RESERVE` / `_drop_stoploss_reserve` and `_exchange_min`, set
+`"min_stake_round_to_step": true` in the live/dry-run configs. Its `custom_stoploss` (shorts) keeps working. On the
+first start, the open trades' -0.99 placeholder stops are cleared.
 
 ## 4. Hedge book
 
