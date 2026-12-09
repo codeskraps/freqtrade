@@ -1,0 +1,222 @@
+# Freqtrade fork plan
+
+A fork of Freqtrade with the changes LadderFlip5k needs on Hyperliquid. Written 2026-12-07 from the Freqtrade
+2026.11 source (the `freqtradeorg/freqtrade:2026.11` image) and the live bot's database. Line numbers below are in
+Freqtrade 2026.11.
+
+The bots, strategies and configs live in a separate repo, the bots repo
+(private, local `~/Repos/freqtrade`). Paths written `bots:<path>` are in
+that repo.
+
+Status: **set up, no features yet** (2026-12-09). Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv, test runner, image build and the sats test-bed
+procedure are in `CLAUDE.md` and `fork/`. Nothing is deployed.
+
+## Summary
+
+| Step | Item | Where | Effort |
+|---|---|---|---|
+| 1 | Graceful stop: adds keep running while paused, unfilled first entries are cancelled | Fork | Small |
+| 2 | Trade time counts from the first fill | Fork | Small |
+| 3 | No stoploss, and the minimum order rounded up to the size step | Fork | Small to medium |
+| 4 | Hedge book: HYPE spot long + HYPE perp short, kept outside Freqtrade's trades | Fork + strategy | 1 to 1.5 weeks |
+| 5 | Multiple limit orders per pair | Fork | Large |
+| - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
+| - | Add margin to isolated positions | Fork | Medium, optional |
+| - | Trade count shows more trades than wins + losses | FreqDroid | Small |
+| - | Spot and perps in one bot | Dropped | - |
+| - | Per-pair margin mode | Dropped (all isolated is fine) | - |
+
+## How the fork is run
+
+- Repo: `origin` (private; GitHub is `upstream`). Branch `codeskraps`
+  off the release tag.
+- One commit per feature, each behind a config setting that defaults to normal Freqtrade behaviour. Each monthly
+  release is then a rebase of a short list of commits onto the new tag.
+- Image: `fork/Dockerfile`, `FROM freqtradeorg/freqtrade:<tag>` with the patched `freqtrade/` package copied
+  over the stock one, so the dependencies stay the official ones. Built on the server itself (`fork/deploy-sats.sh`:
+  only a copy layer), or `fork/build.sh --amd64` here.
+- Deploy: `bots:deploy/sats/docker-compose.yml` and
+  the live bot's compose file use `freqtradeorg/freqtrade:stable` today.
+  Point them at the fork image, the sats dry run first, the live bot after.
+- Tests: Freqtrade's own test suite: `fork/test.sh` in the local venv, `fork/test.sh --docker` in the official image
+  plus the test tools of `requirements-dev.txt`. Each feature adds tests next to the ones it changes.
+- Upstream: items 1, 2 and 3 are general enough to offer as pull requests later. Every one accepted is a commit
+  less to carry.
+
+## 1. Graceful stop
+
+Want: stop opening new positions, keep managing the open ones, adds and trims included.
+
+Today `/stopentry` (also `/pause`, `/stopbuy`; Telegram and the REST API) puts the bot in `PAUSED`:
+
+- New trades stop (`freqtradebot.py:358` enters only in `RUNNING`).
+- **Adds are blocked**: `check_and_call_adjust_trade_position` returns before an add when paused
+  (`freqtradebot.py:972`). Trims and exits go on.
+- **Waiting first entries stay on the exchange and can still fill**: `manage_open_orders` runs in every state, so a
+  resting first-entry limit can open a new position while paused.
+
+Change, behind one setting (for example `graceful_pause: true`):
+
+- Allow adds while paused.
+- On pause, cancel the entry orders of trades with no fill yet (Freqtrade then deletes those trades, as it does for any
+  fully cancelled first entry, `freqtradebot.py:2121`). A partly filled first entry is a position and stays.
+
+`initial_state: "paused"` keeps the pause across restarts (the config schema allows `running`, `paused`, `stopped`).
+
+## 2. Trade time from the first fill
+
+Want: a trade's age counts from its first fill, not from when its first limit order was placed.
+
+Today `open_date` is set when the trade is created, at order placement (`freqtradebot.py:1214`, backtesting
+`backtesting.py:1223`), and never moved. On the live bot the first fill came minutes to
+hours after the order was placed. LadderFlip already works around it for its own time exit (it stores `fill_ms` in
+the trade's custom data), but Freqtrade's ROI table, trade durations, `/status` and FreqUI count from placement.
+
+Change: when a trade's first entry fills, set `open_date` to the fill time, live and in backtests. Check everything
+that reads `open_date` (pair locks, protections, `ignore_buying_expired_candle_after`, reports). The placement time stays
+in the orders table.
+
+## 3. No stoploss, and the minimum order
+
+Want: a strategy without a stoploss, where each trade decides whether it wants one.
+
+Today `stoploss` is a required strategy setting (`resolvers/strategy_resolver.py:61`), so LadderFlip sets
+`stoploss = -0.99` as a placeholder and uses `custom_stoploss` for shorts only. The placeholder almost never triggers
+(the stop is divided by the leverage, so at 1x a long's stop sits at 1% of the entry price, and at higher leverage the
+liquidation price comes first). What it costs:
+
+- The minimum stake: Freqtrade adds a stoploss reserve of up to 1.5x (`exchange/exchange.py:1189`). This is why
+  LadderFlip has `NO_STOPLOSS_RESERVE`, which patches `get_min_pair_stake_amount` at startup.
+- FreqUI, `/status` and the reports show a -99% stop that is not real.
+- A stop check against that level runs every loop and every backtest candle.
+
+Change:
+
+- Allow `stoploss = None`. `Trade.adjust_stop_loss` already accepts `None` (`persistence/trade_model.py:855`).
+- Skip the stop check when a trade has no stop. `ft_stoploss_reached` compares `trade.stop_loss` directly
+  (`strategy/interface.py:1635`); the liquidation check stays.
+- `custom_stoploss` can still set a stop per trade.
+- With no stoploss the minimum stake uses only the 5% amount reserve.
+- Guard the other uses of the stoploss (about 18): minimum stakes on entry and cancel, stoploss re-initialisation at
+  startup, the backtester, hyperopt, reports, RPC, the PrecisionFilter.
+- Refuse `stoploss_on_exchange` without a stop; trailing stops ignore trades without one.
+
+Also in this step, the other half of the minimum order: round the minimum amount up to the pair's size step so the
+order is still worth $10 after rounding (today LadderFlip's `_exchange_min`, see `bots:CLAUDE.md`). After this step the
+startup patch and `_exchange_min` can go.
+
+## 4. Hedge book
+
+Want: the HYPE carry hedge (HYPE spot long plus an equal HYPE perp short) in the same bot as the ladder, so the bot
+knows the hedge is open and handles its balance and stats, without mixing it into the ladder's stats.
+
+The researched design is in the copytrade repo's LadderFlip paper bot
+(`copytrade_ccxt/ladderflip/README.md`, research in `research/hedge.py`): 60% of equity, enter when 30-day funding is
+at least 5% a year, exit below 0, rebalance at a 50% move, sell the hedge down from a 0.5 margin ratio to 0.35.
+
+Design:
+
+- Both HYPE legs stay **outside Freqtrade's trades**. W/L, `/profit` and the trade counts stay ladder-only with no
+  filtering.
+- The HYPE perp short is **cross margin**. Hyperliquid sets the margin mode per coin, and Freqtrade never trades HYPE
+  (blacklisted), so the bot-wide `isolated` setting does not touch it. Cross lets the short draw on free USDC in a
+  HYPE rally instead of being liquidated.
+- Fork, a hedge book:
+  - A table of hedge fills and funding payments, so the hedge survives restarts and keeps its history.
+  - Wallet: the ladder's budget leaves out the hedge's capital (spot HYPE plus the short's margin) and keeps a
+    reserve for the cross short. The starting balance no longer moves with HYPE's price.
+  - Reports: a `/hedge` endpoint; ladder, hedge and total in `/profit` and `/balance`; `hedge_fill` webhooks for
+    FreqDroid.
+  - Its own Hyperliquid connection for the spot and perp orders.
+  - Dry run: fills simulated at the mid with the research's costs (7 bps spot, 4.5 bps perp, 3 bps slippage a leg).
+- Strategy: the carry rule and the margin sell-down, ported from the copytrade repo's `engine/carry.py`.
+
+**Decide first: portfolio margin or unified.** The research assumes a portfolio-margin account, where the spot HYPE
+is collateral for the short. The live account is **`unifiedAccount`** (Hyperliquid `userAbstraction`, checked
+2026-12-07). As far as we know, in a unified account spot HYPE is not perp collateral, so the short needs its own USDC
+margin on top of the spot. Either the account moves to portfolio margin (if Hyperliquid allows it), or the hedge's
+share and sell-down levels are re-run in `research/hedge.py` with unified margin, pre-registered as
+`bots:docs/research/README.md` requires.
+
+Limits: no Freqtrade backtest of the hedge (Hyperliquid serves about 5000 candles; the HYPE research data cannot be
+re-fetched, see the copytrade README).
+
+## 5. Multiple limit orders per pair
+
+Want: several resting limit orders on one trade at once (the ladder's adds resting at their levels).
+
+Today:
+
+- The trade model already keeps a list of orders (`Trade.open_orders`, `has_open_orders`), and
+  `manage_open_orders` checks every open order for timeouts and price changes. Freqtrade marks this as planned:
+  `# TODO Remove to allow mul open orders` (`freqtradebot.py:926`).
+- **A new order cancels the others**: `execute_entry` and the exit path call `handle_similar_open_order`
+  (`freqtradebot.py:2018`), which cancels all open entry and exit orders when the new one differs.
+- `adjust_trade_position` returns one `(stake, tag)`; `adjust_order_price` returns one price for one order.
+- The backtester fills only the latest open entry order per candle (`backtest_loop`, step 3,
+  `select_order(entry_side, is_open=True)`). This is the "one ladder add per 5m candle" limit in `bots:CLAUDE.md`.
+- Also: `handle_cancel_enter` (deletes the trade when the only order is cancelled), stake reserved for open orders in
+  the wallet, RPC and FreqUI (about 10 places), notifications.
+
+Change, "all or nothing":
+
+- `adjust_trade_position` may return the whole set of orders to keep resting: a list of `(stake, price, tag)`.
+- Each loop Freqtrade compares the set with the open orders. Same: nothing. Different: cancel all and place the set.
+- The exchange does not do this atomically: during a cancel one order can fill, and in a batch one order can be
+  rejected (the $10 minimum). Freqtrade treats a partial result as a normal state and fixes it on the next loop.
+- The backtester fills every open entry order the candle reaches, highest price first for a long, moving the average
+  and the exit target at each fill.
+- Hyperliquid limits: Freqtrade polls each open order with its own `fetch_order` every loop (6 ladders x 9 adds = 54
+  calls a loop), and repricing resting orders uses the per-address order-action allowance. Batch `create_orders` /
+  `cancel_orders` (ccxt has both for Hyperliquid) would help; Freqtrade has no wrapper yet.
+
+Upstream: the old issues freqtrade/freqtrade#3702 and freqtrade/freqtrade#1519 asked for several trades per pair,
+which the maintainer declined. Several orders on one trade is a different request. Open an issue with this API
+before a pull request.
+
+Cheaper for the backtest gap alone: `--timeframe-detail 1m` checks adds every minute, at a large memory cost (a full
+2020-2026 run already peaks around 7 GB).
+
+## Crypto and HIP-3 in one pairlist
+
+Want: the top N coins by volume across crypto perps and HIP-3, in one bot and one strategy.
+
+No fork. Freqtrade supports HIP-3 with `exchange.hip3_dexes`; the old trader, hook and willr bots used it
+(`bots:configs/config_hyperliquid_trader.json`):
+
+```json
+"hip3_dexes": ["xyz"],
+"ccxt_config":       { "options": { "fetchMarkets": { "types": ["swap", "hip3"] } } },
+"ccxt_async_config": { "options": { "fetchMarkets": { "types": ["swap", "hip3"] } } }
+```
+
+With `"swap"` in the list the bot trades main perps and xyz together, and VolumePairList (top 15 by 30-day volume)
+ranks both. Limits:
+
+- The whole bot must be isolated (`exchange/hyperliquid.py:124`). LadderFlip already is (1x isolated).
+- One stake currency per bot: dexes with other collateral than USDC are filtered out.
+- HYPE stays blacklisted (the hedge coin).
+- LadderFlip's research covers crypto only. HIP-3 coins need their own pre-registered test, and data is short
+  (Hyperliquid serves about 17 days of 5m candles). The copytrade market tape records Hyperliquid trades,
+  HIP-3 included, since 2026-10-07; check whether it covers the dexes wanted.
+
+## Add margin to isolated positions (optional)
+
+Freqtrade has no call to add margin to an isolated position; ccxt has `add_margin` for Hyperliquid. Change: a
+strategy callback, an exchange wrapper with a dry-run version, a trade column for the added margin, and the wallet,
+dry-run liquidation price and backtest liquidation check updated to use it. No longer needed for the hedge (its short
+is cross); useful if ladder positions ever run above 1x.
+
+## Trade count vs wins and losses (FreqDroid)
+
+Not a Freqtrade bug. Example: 10 trades = 6 wins + 1 loss + 3 open, and 2 of the open trades are
+only waiting limit orders. `/profit`'s `trade_count` includes open trades; a fully cancelled unfilled entry is deleted,
+so it is not counted; a trade closed at exactly 0 counts as a win. `/profit` already returns `closed_trade_count`:
+FreqDroid should show W/L/open from it.
+
+## Dropped
+
+- **Spot and perps in one bot.** `trading_mode` covers the whole bot, and mixing them would touch the exchange setup,
+  the trade model, the wallet, the pairlists and the backtest data. The hedge book covers the one spot coin needed.
+- **Per-pair margin mode** (cross for perps, isolated for HIP-3). All isolated is fine; the hedge's cross short sits
+  outside Freqtrade's trades.

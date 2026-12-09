@@ -1,0 +1,9 @@
+# Test image: the same official image plus the test tools from requirements-dev.txt (no freqai, docs or audit
+# extras). The repo is mounted at /freqtrade when it runs (fork/test.sh --docker), so it is built once per tag.
+ARG FT_TAG=2026.12
+FROM freqtradeorg/freqtrade:${FT_TAG}
+
+COPY --chown=ftuser:ftuser requirements-dev.txt /tmp/requirements-dev.txt
+RUN grep -E '^(pytest|time-machine|httpx2)' /tmp/requirements-dev.txt > /tmp/req-test.txt \
+  && pip install --user --no-cache-dir -r /tmp/req-test.txt
+ENTRYPOINT []
