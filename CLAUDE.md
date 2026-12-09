@@ -62,7 +62,10 @@ mean the hook still means the same thing. `fork/build.sh` refuses to build when 
 - Tests: `fork/test.sh` (whole suite, ~1.5 min, 8+ workers) or `fork/test.sh tests/freqtradebot -k pause`.
   `fork/test.sh --docker [args]` runs them inside the official image of the base tag (the deploy dependencies);
   run it before pushing a feature. Skipped in both: `tests/freqai`, `tests/exchange_online`, pip-audit.
-  Baseline on 2026.11: 4766 passed, 20 skipped.
+  Baseline on 2026.11: 4766 passed, 20 skipped. `--docker` has its own baseline, failing on stock code too:
+  `test_api_run`, `test_startup_time`, `test_create_userdata_dir_and_chown`, `tests/test_plotting.py` (the image has
+  no plot packages), plus one API-server test that errors at random per run. Compare against `git stash` before
+  blaming a change.
 - Docker Desktop must be running for `--docker` and the image builds. If `docker info` fails, ask the user to start
   it.
 - Image: `fork/build.sh` builds `freqtrade-fork:<sha>` for this Mac; `fork/build.sh --amd64` for the servers.

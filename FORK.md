@@ -8,7 +8,7 @@ The bots, strategies and configs live in a separate repo, the bots repo
 (private, local `~/Repos/freqtrade`). Paths written `bots:<path>` are in
 that repo.
 
-Status: **set up, no features yet** (2026-12-09). Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv, test runner, image build and the sats test-bed
+Status: **3a done, 3b next** (2026-12-09). Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv, test runner, image build and the sats test-bed
 procedure are in `CLAUDE.md` and `fork/`. The **sats dry run runs the fork image** since 2026-12-09 (stock 2026.11
 code, no features yet); the live bot stays on stock Freqtrade.
 
@@ -105,6 +105,16 @@ Change:
 Also in this step, the other half of the minimum order: round the minimum amount up to the pair's size step so the
 order is still worth $10 after rounding (today LadderFlip's `_exchange_min`, see `bots:CLAUDE.md`). After this step the
 startup patch and `_exchange_min` can go.
+
+**3a, minimum stake on the size step: done** (2026-12-09, commit `exchange: round the minimum stake up to the amount
+step`). Setting `"min_stake_round_to_step": true`. `Exchange._get_stake_amount_limit` raises the minimum stake to the
+value of the smallest amount on the step worth the usual minimum (cost limit x reserves), with a 1e-6 margin so
+`stake / price` cannot truncate a step down. Every min-stake caller gets it, backtests too, and a repriced resting
+entry is covered because its kept stake is re-validated at the new price. Tests in `tests/exchange/test_exchange.py`
+(`*_round_to_step*`). With it on, LadderFlip's `_exchange_min` can go; its +10% buffer is then Freqtrade's 5%
+`amount_reserve_percent`, at the order's own price. Not deployed yet.
+
+**3b, `stoploss = None`: next.**
 
 ## 4. Hedge book
 
