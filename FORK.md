@@ -11,8 +11,8 @@ that repo.
 Status (2026-12-09): items 1, 2, 3a, 3b, can-short, backtest speed, isolated margin and the backtest part of 5 done.
 Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv,
 test runner, image build and the sats test-bed procedure are in `CLAUDE.md` and `fork/`. The **sats dry run runs the
-fork image** (deploys in `bots:docs/SATS_SERVER.md`); the live bot stays on stock Freqtrade. Left: 4 (the hedge) and the
-live part of 5.
+fork image** (deploys in `bots:docs/SATS_SERVER.md`); the live bot stays on stock Freqtrade. Left: 4 (the hedge) and
+5b's exit sets (its entry sets are done).
 
 ## Summary
 
@@ -23,7 +23,7 @@ live part of 5.
 | 3 | No stoploss, and the minimum order rounded up to the size step | Fork | Small to medium |
 | 4 | Hedge book: HYPE spot long + HYPE perp short, kept outside Freqtrade's trades | Fork + strategy | 1 to 1.5 weeks |
 | 5 | Backtest: several ladder adds per candle | Fork | Small, done |
-| 5 | Live: multiple limit orders per pair | Fork | Large, deferred |
+| 5 | Resting limit-order sets (entries, take-profits) | Fork | Large, in progress |
 | - | Shorts follow `can_short` in the API and force entries | Fork | Small, done |
 | - | Backtest speed: closed-trade profit as a running total | Fork | Small, done |
 | - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
@@ -189,8 +189,8 @@ re-fetched, see the copytrade README).
 
 Want: several resting limit orders on one trade at once (the ladder's adds resting at their levels).
 
-Split in two (2026-12-09): the backtest gap is done (5a, below); live multi-order (the rest of this section) is
-deferred until live logs show adds missed in fast wicks. Live already places the next add within one loop
+Split in two (2026-12-09): the backtest gap is done (5a, below); resting order sets, live and backtest, are 5b.
+Live already places the next add within one loop
 (`process_throttle_secs` 5) of the previous fill: `process()` runs `manage_open_orders`, then
 `process_open_trade_positions`.
 
@@ -222,32 +222,74 @@ two candles later, +$45.9 against +$0.7). Live places one add per loop, so in a 
 the lower bound and 10 the upper bound (what resting all adds at once, the live part of 5, would get). Runs take
 about 50-60 min each with the fork venv.
 
-### 5b. Live: multiple limit orders (deferred)
+### 5b. Resting limit-order sets (entries done, exits next)
+
+Entry sets done (2026-12-09, commit `strategy: resting entry order sets (resting_entry_orders)`): the shared parts are
+in `freqtrade/strategy/resting_orders.py` (`LimitOrder`, `RestingOrderTracker`: when each trade was last reconciled,
+what each order was requested as, which orders could not be placed); live in `freqtradebot.py`
+(`_execute_entry_signal`, `process_resting_entry_orders`, entry mode `"resting"`); backtest in `backtesting.py`
+(`_enter_resting_orders`, `_resting_entries_for_candle`). Docs: `strategy-callbacks.md#resting-entry-orders`. Tests:
+`tests/freqtradebot/test_resting_entry_orders.py`, `tests/optimize/test_backtest_resting_entry_orders.py` (with the
+docs example). Not on sats: no strategy uses it yet. Choices made while building it: `custom_price_max_distance_ratio`
+does not limit resting orders (a ladder rests far from the price); `confirm_trade_entry` runs for the order that
+creates the trade only; a market add from `adjust_trade_position` still cancels the set (stock), and the next
+reconcile places it again.
+
+Want: several limit orders resting on one trade at once, entries (a ladder of adds, several first-entry prices) and
+exits (a take-profit ladder). Written for upstream, not for LadderFlip: LadderFlip moves to it later.
 
 Today:
 
 - The trade model already keeps a list of orders (`Trade.open_orders`, `has_open_orders`), and
   `manage_open_orders` checks every open order for timeouts and price changes. Freqtrade marks this as planned:
-  `# TODO Remove to allow mul open orders` (`freqtradebot.py:926`).
+  `# TODO Remove to allow mul open orders` (`freqtradebot.py:940`).
 - **A new order cancels the others**: `execute_entry` and the exit path call `handle_similar_open_order`
-  (`freqtradebot.py:2018`), which cancels all open entry and exit orders when the new one differs.
-- `adjust_trade_position` returns one `(stake, tag)`; `adjust_order_price` returns one price for one order.
+  (`freqtradebot.py:2104`), which cancels all open entry and exit orders when the new one differs.
+- `adjust_trade_position` returns one `(stake, tag)`; `adjust_entry_price` returns one price for one order.
 - The backtester fills only the latest open entry order per candle (`backtest_loop`, step 3,
-  `select_order(entry_side, is_open=True)`). This was the "one ladder add per 5m candle" limit in `bots:CLAUDE.md`; 5a lifts it for ladders that place the next add after each fill.
-- Also: `handle_cancel_enter` (deletes the trade when the only order is cancelled), stake reserved for open orders in
-  the wallet, RPC and FreqUI (about 10 places), notifications.
+  `select_order(entry_side, is_open=True)`), and assumes one open exit order.
+- Already fine with several open orders: `handle_cancel_enter` deletes a trade only when no other order is open and
+  nothing filled; the dry-run wallet reserves the stake of every open entry order (`wallets._update_dry`).
 
-Change, "all or nothing":
+Design (agreed 2026-12-09), "all or nothing" per side:
 
-- `adjust_trade_position` may return the whole set of orders to keep resting: a list of `(stake, price, tag)`.
-- Each loop Freqtrade compares the set with the open orders. Same: nothing. Different: cancel all and place the set.
-- The exchange does not do this atomically: during a cancel one order can fill, and in a batch one order can be
-  rejected (the $10 minimum). Freqtrade treats a partial result as a normal state and fixes it on the next loop.
-- The backtester fills every open entry order the candle reaches, highest price first for a long, moving the average
-  and the exit target at each fill.
-- Hyperliquid limits: Freqtrade polls each open order with its own `fetch_order` every loop (6 ladders x 9 adds = 54
-  calls a loop), and repricing resting orders uses the per-address order-action allowance. Batch `create_orders` /
-  `cancel_orders` (ccxt has both for Hyperliquid) would help; Freqtrade has no wrapper yet.
+- **API.** Two opt-in strategy callbacks returning `list[LimitOrder] | None`; `LimitOrder(price, stake=None,
+  amount=None, tag=None)` is a small dataclass exported from `freqtrade.strategy` (entries are sized by `stake`,
+  exits by `amount` in base currency, read from `trade.amount`).
+  - `resting_entry_orders(pair, trade, current_time, proposed_rate, proposed_stake, side, entry_tag, **kwargs)`:
+    every entry limit order that should rest. With `trade=None` (on an entry signal) it gives the opening set, in
+    place of `custom_entry_price` / `custom_stake_amount`; with a trade, the set for it (unfilled first-entry
+    orders, then adds).
+  - `resting_exit_orders(trade, current_time, current_rate, current_profit, **kwargs)`: the take-profit orders
+    (reduce-only on futures), only once the trade has a position.
+  - `None`: keep what rests (with `trade=None`: stock, one order). `[]`: nothing rests on that side.
+- **Owner.** A strategy that implements a callback owns that side's orders for all its trades: `adjust_entry_price`
+  / `adjust_exit_price` do not apply to them (the set is the price authority), nor `max_entry_position_adjustment`.
+  No new column. Entry sets with more than one order need `position_adjustment_enable` (the extra orders are adds);
+  without it only the first order is used.
+- **Reconcile**, per trade and per side: desired orders vs open orders by price and amount after exchange precision
+  (a partly filled order by its original amount). Equal: nothing. Different: cancel all of that side
+  (`replacing=True`, so an unfilled trade is not deleted) and place the set. When: on trade creation, on each new
+  candle, and right after any fill of the trade. Each order still goes through the stake limits, the free wallet and
+  price precision; one that fails is left out with a log line. A fill or rejection mid-way is fixed by the next
+  reconcile. If none of an unfilled trade's orders could be placed, the trade is deleted (`replace_order_failed`).
+- **Timeouts** stay: `unfilledtimeout`, `check_entry_timeout` and `check_exit_timeout` apply to these orders as to
+  any; the next reconcile places a timed-out order again (the whole side, all or nothing). An unfilled set times out
+  together and its trade is deleted, as stock does with one order. Exception: take-profit orders do not count toward
+  `exit_timeout_count` (a resting take-profit has not failed; counting it would force-exit at market).
+- **Other exits** (stoploss, ROI, exit signal, `custom_exit`, liquidation) cancel all open orders and exit, as stock.
+  A take-profit set capped at the open amount; when the last one fills, the remaining entries are cancelled.
+- **Backtester**: placement and reconcile at the same moments as live. Within a candle: (1) the exit check at the
+  open, with the trade as it was before this candle (the 5a lesson); (2) take-profits the range reaches, with the
+  position at the open; (3) entries the range reaches, highest first for a long; the new state counts from the next
+  candle.
+- **Commits**: (1) `strategy: resting entry order sets (resting_entry_orders)`, live and backtest; (2) exits on the
+  same mechanism. Each with docs (`strategy-callbacks.md`, `backtesting.md`) and tests with the callback absent and
+  present.
+- **Not in these commits**: Hyperliquid load (one `fetch_order` per open order per loop, 6 ladders x 9 adds = 54
+  calls; batch `fetch_open_orders` is a follow-up before live use), FreqUI and FreqDroid display of several open
+  orders (check only that `/status` and Telegram do not break), LadderFlip.
+- Resting orders reserve margin on the exchange from placement, not from fill.
 
 Upstream: the old issues freqtrade/freqtrade#3702 and freqtrade/freqtrade#1519 asked for several trades per pair,
 which the maintainer declined. Several orders on one trade is a different request. Open an issue with this API
