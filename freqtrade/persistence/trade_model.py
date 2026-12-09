@@ -5,7 +5,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from math import isclose
+from math import isclose, isfinite
 from typing import Any, ClassVar, Optional, Self, cast
 
 from sqlalchemy import (
@@ -393,6 +393,10 @@ class LocalTrade:
     bt_trades_open_pp: dict[str, list["LocalTrade"]] = defaultdict(list)
     bt_open_open_trade_count: int = 0
     bt_total_profit: float = 0
+    # Closed-trade profit for get_total_closed_profit() in backtesting, kept as sum() would
+    # compute it (Neumaier compensated summation since Python 3.12): running sum + compensation.
+    bt_closed_profit_sum: float = 0.0
+    bt_closed_profit_comp: float = 0.0
     realized_profit: float = 0
 
     id: int = 0
@@ -776,6 +780,8 @@ class LocalTrade:
         LocalTrade.bt_trades_open_pp = defaultdict(list)
         LocalTrade.bt_open_open_trade_count = 0
         LocalTrade.bt_total_profit = 0
+        LocalTrade.bt_closed_profit_sum = 0.0
+        LocalTrade.bt_closed_profit_comp = 0.0
 
     def adjust_min_max_rates(self, current_price: float, current_price_low: float) -> None:
         """Adjust the max_rate and min_rate."""
@@ -1524,6 +1530,21 @@ class LocalTrade:
         LocalTrade.bt_open_open_trade_count -= 1
         LocalTrade.bt_trades.append(trade)
         LocalTrade.bt_total_profit += trade.close_profit_abs
+        LocalTrade._bt_add_closed_profit(trade.close_profit_abs)
+
+    @staticmethod
+    def _bt_add_closed_profit(profit: float) -> None:
+        """
+        Adds a closed trade's profit to the running total the way sum() adds floats
+        (Neumaier's compensated summation), so get_total_closed_profit() is unchanged.
+        """
+        total = LocalTrade.bt_closed_profit_sum
+        new_total = total + profit
+        if abs(total) >= abs(profit):
+            LocalTrade.bt_closed_profit_comp += (total - new_total) + profit
+        else:
+            LocalTrade.bt_closed_profit_comp += (profit - new_total) + total
+        LocalTrade.bt_closed_profit_sum = new_total
 
     @staticmethod
     def add_bt_trade(trade):
@@ -1533,6 +1554,7 @@ class LocalTrade:
             LocalTrade.bt_open_open_trade_count += 1
         else:
             LocalTrade.bt_trades.append(trade)
+            LocalTrade._bt_add_closed_profit(trade.close_profit_abs)
 
     @staticmethod
     def remove_bt_trade(trade):
@@ -1923,10 +1945,15 @@ class Trade(ModelBase, LocalTrade):
                 select(func.sum(Trade.close_profit_abs)).filter(Trade.is_open.is_(False))
             ).scalar_one()
         else:
-            total_profit = sum(
-                t.close_profit_abs  # type: ignore
-                for t in LocalTrade.get_trades_proxy(is_open=False)
-            )
+            # Running total of the closed trades' profit (close_bt_trade / add_bt_trade),
+            # identical to sum() over bt_trades. Summing on every call made backtests
+            # quadratic in the number of trades when it is called often: on every stake
+            # calculation with available_capital, and whenever a strategy reads
+            # wallets.get_starting_balance() (e.g. in a callback run on every candle).
+            comp = LocalTrade.bt_closed_profit_comp
+            total_profit = LocalTrade.bt_closed_profit_sum
+            if comp and isfinite(comp):
+                total_profit += comp
         return total_profit or 0
 
     @staticmethod

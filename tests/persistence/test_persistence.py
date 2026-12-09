@@ -2369,6 +2369,8 @@ def test_Trade_object_idem():
         "bt_trades_open_pp",
         "bt_open_open_trade_count",
         "bt_total_profit",
+        "bt_closed_profit_sum",
+        "bt_closed_profit_comp",
         "from_json",
     )
 
