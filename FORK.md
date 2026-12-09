@@ -24,7 +24,7 @@ code, no features yet); the live bot stays on stock Freqtrade.
 | - | Shorts follow `can_short` in the API and force entries | Fork | Small, done |
 | - | Backtest speed: closed-trade profit as a running total | Fork | Small, done |
 | - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
-| - | Add margin to isolated positions | Fork | Medium, optional |
+| - | Add or remove margin of isolated positions | Fork | Medium, done |
 | - | Trade count shows more trades than wins + losses | FreqDroid | Small |
 | - | Spot and perps in one bot | Dropped | - |
 | - | Per-pair margin mode | Dropped (all isolated is fine) | - |
@@ -261,12 +261,30 @@ ranks both. Limits:
   (Hyperliquid serves about 17 days of 5m candles). The copytrade market tape records Hyperliquid trades,
   HIP-3 included, since 2026-10-07; check whether it covers the dexes wanted.
 
-## Add margin to isolated positions (optional)
+## Add or remove margin of isolated positions
 
-Freqtrade has no call to add margin to an isolated position; ccxt has `add_margin` for Hyperliquid. Change: a
-strategy callback, an exchange wrapper with a dry-run version, a trade column for the added margin, and the wallet,
-dry-run liquidation price and backtest liquidation check updated to use it. No longer needed for the hedge (its short
-is cross); useful if ladder positions ever run above 1x.
+Done (2026-12-09, commit `strategy: adjust_isolated_margin callback (add or remove margin of isolated positions)`),
+not needed by LadderFlip or the hedge (its short is cross); written as an upstream candidate. A strategy callback
+`adjust_isolated_margin(trade, current_time, current_rate, current_profit, liquidation_price, max_add, max_remove)`
+returns margin to add (> 0) or remove (< 0). Pieces:
+
+- `Exchange.adjust_isolated_margin` (ccxt `add_margin` / `reduce_margin`, no `@retrier`: not idempotent);
+  `Exchange.uses_isolated_margin_adjustment` refuses isolated futures on exchanges without `addMargin` /
+  `reduceMargin` (Bybit in ccxt 4.5.94), and skips the callback in spot / cross.
+- `Trade.margin_adjustment` (new column; the migration gate moved to it). `max_remove` from
+  `leverage/liquidation_price.py:removable_isolated_margin`: down to the margin at max leverage, less an unrealized
+  loss.
+- Liquidation (dry-run, backtests): `wallet_balance = stake_amount + margin_adjustment` for isolated; Hyperliquid's
+  isolated formula reads `wallet_balance` when given (the upstream test passes 0 there, so it falls back to
+  `stake_amount`). Bybit's dry formula ignores extra margin, but Bybit is refused anyway.
+- Wallet: `_update_dry` and `Trade.total_open_trades_stakes` count the adjustment as used.
+- Live: `process_isolated_margin()` after position adjustment; backtests: `_check_isolated_margin_for_candle` at the
+  candle open, before exit and liquidation checks.
+- Known simplification: a partial exit keeps `margin_adjustment` (exchanges may release part of it); live reads the
+  liquidation price from the exchange.
+
+Tests: `tests/freqtradebot/test_isolated_margin.py`; docs: `docs/strategy-callbacks.md` ("Adjust isolated margin").
+Upstream: open an issue with this API before a pull request.
 
 ## Trade count vs wins and losses (FreqDroid)
 
