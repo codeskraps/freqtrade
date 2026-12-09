@@ -342,6 +342,7 @@ Since backtesting lacks some detailed information about what happens within a ca
   - This assumes that price does not get back to open after the entry (for long trades, high happens before the entry). This is pessimistic, especially for candles closing above open (below open for short trades), where price must have returned to open
 - Exits free their trade slot for a new trade with a different pair
 - Position adjustments happen once per candle (at the candle's open), or up to `backtest_adjustments_per_candle` times when each adjustment entry fills within the candle (the further ones after the candle's exit checks)
+- [Resting entry orders](strategy-callbacks.md#resting-entry-orders) fill when the candle reaches their price, the best price first, after the candle's exit checks
 - Exit-signal is favored over Stoploss, because exit-signals are assumed to trigger on candle's open
 - ROI
   - Exits are compared to high - but the ROI value is used (e.g. ROI = 2%, high=5% - so the exit will be at 2%)

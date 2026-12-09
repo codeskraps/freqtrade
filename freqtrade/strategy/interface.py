@@ -41,6 +41,7 @@ from freqtrade.strategy.informative_decorator import (
     _create_and_merge_informative_pair,
     _format_pair_name,
 )
+from freqtrade.strategy.resting_orders import LimitOrder
 from freqtrade.strategy.strategy_validation import StrategyResultValidator
 from freqtrade.strategy.strategy_wrapper import strategy_safe_wrapper
 from freqtrade.util import dt_now
@@ -702,6 +703,52 @@ class IStrategy(ABC, HyperStrategyMixin):
                        Optionally, return a tuple with a 2nd element with an order reason
         """
         return None
+
+    def resting_entry_orders(
+        self,
+        pair: str,
+        trade: Trade | None,
+        current_time: datetime,
+        proposed_rate: float,
+        proposed_stake: float,
+        side: str,
+        entry_tag: str | None,
+        **kwargs,
+    ) -> list[LimitOrder] | None:
+        """
+        Resting entry orders: the entry limit orders that should rest for a trade.
+        Freqtrade compares them with the trade's open entry orders. When they differ, it
+        cancels all open entry orders of the trade and places these.
+        Called on an entry signal (trade is None), then for each open trade on every new
+        candle and after any fill of the trade.
+        A strategy implementing this callback manages the entry orders of its trades with it:
+        adjust_entry_price and max_entry_position_adjustment do not apply to them.
+        More than one order needs `position_adjustment_enable`.
+
+        For full documentation please go to https://www.freqtrade.io/en/stable/strategy-callbacks/
+
+        When not implemented by a strategy, returns None
+
+        :param pair: Pair that's currently analyzed
+        :param trade: trade object, None on an entry signal (the orders opening the trade).
+        :param current_time: datetime object, containing the current datetime
+        :param proposed_rate: Rate, calculated based on pricing settings in entry_pricing.
+        :param proposed_stake: Stake amount for a new trade (on an entry signal), or the
+                               trade's current stake amount.
+        :param side: 'long' or 'short' - indicating the direction of the trade
+        :param entry_tag: Optional entry_tag (buy_tag) if provided with the buy signal.
+        :param **kwargs: Ensure to keep this here so updates to this won't break your strategy.
+        :return list[LimitOrder] or None: The orders that should rest, each with price and
+                       stake (and optionally a tag). An empty list cancels all open entry
+                       orders. None keeps the open orders (on an entry signal: one order,
+                       priced and sized as without this callback).
+        """
+        return None
+
+    @property
+    def _ft_resting_entry_orders(self) -> bool:
+        """The strategy manages its entry orders with resting_entry_orders."""
+        return type(self).resting_entry_orders is not IStrategy.resting_entry_orders
 
     def adjust_entry_price(
         self,

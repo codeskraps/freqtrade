@@ -17,6 +17,7 @@ from freqtrade.strategy.parameters import (
     IntParameter,
     RealParameter,
 )
+from freqtrade.strategy.resting_orders import LimitOrder
 from freqtrade.strategy.strategy_helper import (
     merge_informative_pair,
     stoploss_from_absolute,
@@ -31,6 +32,7 @@ __all__ = [
     "Order",
     "PairLocks",
     "informative",
+    "LimitOrder",
     # Parameters
     "BooleanParameter",
     "CategoricalParameter",

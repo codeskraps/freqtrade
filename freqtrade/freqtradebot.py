@@ -38,6 +38,7 @@ from freqtrade.exchange import (
     ROUND_UP,
     timeframe_to_minutes,
     timeframe_to_next_date,
+    timeframe_to_prev_date,
     timeframe_to_seconds,
 )
 from freqtrade.exchange.exchange_types import CcxtOrder
@@ -65,6 +66,12 @@ from freqtrade.rpc.rpc_types import (
     RPCProtectionMsg,
 )
 from freqtrade.strategy.interface import IStrategy
+from freqtrade.strategy.resting_orders import (
+    LimitOrder,
+    RestingOrderTracker,
+    entry_key,
+    resting_entry_set,
+)
 from freqtrade.strategy.strategy_wrapper import strategy_safe_wrapper
 from freqtrade.util import FtPrecise, FtScheduler, MeasureTime, PeriodicCache, dt_from_ts, dt_now
 from freqtrade.util.delay_sigterm import delay_sigterm
@@ -177,6 +184,8 @@ class FreqtradeBot(LoggingMixin):
             # Deliberately in-memory - on a restart the state is recalculated from the
             # current rate, and warned again if necessary.
             self._liq_warn_cache: TTLCache = TTLCache(maxsize=200, ttl=86400)
+            # Resting entry orders (resting_entry_orders): reconcile state per trade.
+            self._resting = RestingOrderTracker()
             LoggingMixin.__init__(self, logger, timeframe_secs)
 
             self._schedule = FtScheduler()
@@ -360,6 +369,10 @@ class FreqtradeBot(LoggingMixin):
             # First process current opened trades (positions)
             self.exit_positions(trades)
             Trade.commit()
+
+        if self.strategy._ft_resting_entry_orders:
+            with self._exit_lock:
+                self.process_resting_entry_orders()
 
         self.check_liquidation_warnings()
 
@@ -916,20 +929,170 @@ class FreqtradeBot(LoggingMixin):
                 bid_check_dom.get("bids_to_ask_delta", 0) > 0
             ):
                 if self._check_depth_of_market(pair, bid_check_dom, side=signal):
-                    return self.execute_entry(
-                        pair,
-                        stake_amount,
-                        enter_tag=enter_tag,
-                        is_short=(signal == SignalDirection.SHORT),
+                    return self._execute_entry_signal(
+                        pair, stake_amount, enter_tag, signal == SignalDirection.SHORT
                     )
                 else:
                     return False
 
-            return self.execute_entry(
-                pair, stake_amount, enter_tag=enter_tag, is_short=(signal == SignalDirection.SHORT)
+            return self._execute_entry_signal(
+                pair, stake_amount, enter_tag, signal == SignalDirection.SHORT
             )
         else:
             return False
+
+    #
+    # Resting entry orders (resting_entry_orders)
+    #
+
+    def _execute_entry_signal(
+        self, pair: str, stake_amount: float, enter_tag: str | None, is_short: bool
+    ) -> bool:
+        """
+        Enter on an entry signal: with the strategy's resting entry orders if it returns
+        them, otherwise with one order as usual.
+        """
+        if self.strategy._ft_resting_entry_orders:
+            placed = self._enter_resting_orders(pair, stake_amount, enter_tag, is_short)
+            if placed is not None:
+                return placed
+        return self.execute_entry(pair, stake_amount, enter_tag=enter_tag, is_short=is_short)
+
+    def _enter_resting_orders(
+        self, pair: str, stake_amount: float, enter_tag: str | None, is_short: bool
+    ) -> bool | None:
+        """
+        Open a trade with the orders of resting_entry_orders.
+        :return: True if a trade was opened, None if the strategy returned None.
+        """
+        proposed_rate = self.exchange.get_rate(pair, side="entry", is_short=is_short, refresh=True)
+        orders = strategy_safe_wrapper(self.strategy.resting_entry_orders, default_retval=None)(
+            pair=pair,
+            trade=None,
+            current_time=datetime.now(UTC),
+            proposed_rate=proposed_rate,
+            proposed_stake=stake_amount,
+            side="short" if is_short else "long",
+            entry_tag=enter_tag,
+        )
+        if orders is None:
+            return None
+        wanted = resting_entry_set(orders, pair, self.strategy.position_adjustment_enable)
+        trade = self._place_resting_entries(pair, None, wanted, is_short, enter_tag)
+        return trade is not None
+
+    def _place_resting_entries(
+        self,
+        pair: str,
+        trade: Trade | None,
+        orders: list[LimitOrder],
+        is_short: bool,
+        enter_tag: str | None,
+    ) -> Trade | None:
+        """
+        Place resting entry orders, creating the trade with the first one if trade is None.
+        An order that cannot be placed is left out.
+        :return: The trade, None if no trade was created.
+        """
+        rejected: list[LimitOrder] = []
+        for limit_order in orders:
+            try:
+                placed = self.execute_entry(
+                    pair,
+                    limit_order.stake or 0.0,
+                    limit_order.price,
+                    is_short=is_short,
+                    ordertype="limit",
+                    enter_tag=enter_tag if trade is None else (limit_order.tag or enter_tag),
+                    trade=trade,
+                    mode="resting",
+                )
+            except DependencyException as exception:
+                logger.warning(f"Unable to place {limit_order} for {pair}: {exception}")
+                placed = False
+            if placed and trade is None:
+                trade = next((t for t in Trade.get_open_trades() if t.pair == pair), None)
+            if not placed or trade is None:
+                rejected.append(limit_order)
+                continue
+            order = trade.orders[-1]
+            if limit_order.tag is not None:
+                order.ft_order_tag = limit_order.tag
+            self._resting.placed(trade, order, entry_key(trade, limit_order))
+        if trade is not None:
+            self._resting.set_rejected(trade, [entry_key(trade, o) for o in rejected])
+            self._resting.mark_seen(trade, self._current_candle())
+            Trade.commit()
+        return trade
+
+    def _current_candle(self) -> datetime:
+        return timeframe_to_prev_date(self.strategy.timeframe, datetime.now(UTC))
+
+    def process_resting_entry_orders(self) -> None:
+        """
+        Make the open entry orders of each open trade match the strategy's
+        resting_entry_orders, on each new candle and after any fill of the trade.
+        """
+        trades = Trade.get_open_trades()
+        self._resting.forget({trade.id for trade in trades})
+        candle = self._current_candle()
+        for trade in trades:
+            if not self._resting.due(trade, candle):
+                continue
+            if self.state != State.RUNNING and not (
+                self._graceful_pause and trade.has_open_position
+            ):
+                continue
+            if any(o.ft_order_side == trade.exit_side for o in trade.open_orders):
+                continue  # exiting
+            if trade.has_open_position and not self.strategy.position_adjustment_enable:
+                self._resting.mark_seen(trade, candle)
+                continue
+            try:
+                self._reconcile_resting_entries(trade, candle)
+            except DependencyException as exception:
+                logger.warning(f"Unable to reconcile the entry orders of {trade}: {exception}")
+
+    def _reconcile_resting_entries(self, trade: Trade, candle: datetime) -> None:
+        proposed_rate = self.exchange.get_rate(
+            trade.pair, side="entry", is_short=trade.is_short, refresh=False
+        )
+        orders = strategy_safe_wrapper(self.strategy.resting_entry_orders, default_retval=None)(
+            pair=trade.pair,
+            trade=trade,
+            current_time=datetime.now(UTC),
+            proposed_rate=proposed_rate,
+            proposed_stake=trade.stake_amount,
+            side=trade.trade_direction,
+            entry_tag=trade.enter_tag,
+        )
+        if orders is None:
+            self._resting.mark_seen(trade, candle)
+            return
+        wanted = resting_entry_set(orders, trade.pair, self.strategy.position_adjustment_enable)
+        open_entries = [o for o in trade.open_orders if o.ft_order_side == trade.entry_side]
+        if self._resting.same(trade, wanted, open_entries):
+            self._resting.mark_seen(trade, candle)
+            return
+
+        logger.info(
+            f"Replacing the resting entry orders of {trade}: "
+            f"{len(open_entries)} open, {len(wanted)} wanted."
+        )
+        for open_order in open_entries:
+            order = self.exchange.fetch_order(open_order.order_id, trade.pair)
+            self.handle_cancel_enter(
+                trade, order, open_order, constants.CANCEL_REASON["REPLACE"], replacing=True
+            )
+        Trade.commit()
+        if any(o.ft_order_side == trade.entry_side for o in trade.open_orders):
+            # A cancel was refused, or an order filled meanwhile: retry on the next loop.
+            return
+        self._place_resting_entries(trade.pair, trade, wanted, trade.is_short, trade.enter_tag)
+        if not trade.has_open_orders and trade.nr_of_successful_entries == 0:
+            self.replace_order_failed(
+                trade, f"Could not place the resting entry orders of {trade}, removing it."
+            )
 
     #
     # Modify positions / DCA logic and methods
@@ -1172,7 +1335,8 @@ class FreqtradeBot(LoggingMixin):
         amount = (stake_amount / enter_limit_requested) * leverage
         order_type = ordertype or self.strategy.order_types["entry"]
 
-        if mode == "initial" and not strategy_safe_wrapper(
+        opening = mode == "initial" or (mode == "resting" and trade is None)
+        if opening and not strategy_safe_wrapper(
             self.strategy.confirm_trade_entry, default_retval=True
         )(
             pair=pair,
@@ -1187,7 +1351,11 @@ class FreqtradeBot(LoggingMixin):
             logger.info(f"User denied entry for {pair}.")
             return False
 
-        if trade and self.handle_similar_open_order(trade, enter_limit_requested, amount, side):
+        if (
+            trade
+            and mode != "resting"
+            and self.handle_similar_open_order(trade, enter_limit_requested, amount, side)
+        ):
             return False
 
         funding_fees = (
@@ -1372,8 +1540,8 @@ class FreqtradeBot(LoggingMixin):
             enter_limit_requested = self.exchange.get_rate(
                 pair, side="entry", is_short=(trade_side == "short"), refresh=True
             )
-        if mode != "replace":
-            # Don't call custom_entry_price in order-adjust scenario
+        if mode not in ("replace", "resting"):
+            # Don't call custom_entry_price in order-adjust scenario (or for resting orders)
             custom_entry_price = strategy_safe_wrapper(
                 self.strategy.custom_entry_price, default_retval=enter_limit_requested
             )(
@@ -1417,7 +1585,9 @@ class FreqtradeBot(LoggingMixin):
         min_stake_amount = self.exchange.get_min_pair_stake_amount(
             pair,
             enter_limit_requested,
-            self.strategy.stoploss if mode != "pos_adjust" else 0.0,
+            0.0
+            if mode == "pos_adjust" or (mode == "resting" and trade and trade.has_open_position)
+            else self.strategy.stoploss,
             leverage,
             for_entry=True,
         )
@@ -1425,7 +1595,7 @@ class FreqtradeBot(LoggingMixin):
             pair, enter_limit_requested, leverage
         )
 
-        if trade is None:
+        if trade is None and mode != "resting":
             stake_available = self.wallets.get_available_stake_amount()
             stake_amount = strategy_safe_wrapper(
                 self.strategy.custom_stake_amount, default_retval=stake_amount
@@ -1857,7 +2027,11 @@ class FreqtradeBot(LoggingMixin):
                         self.handle_cancel_order(
                             order, open_order, trade, constants.CANCEL_REASON["TIMEOUT"]
                         )
-                    else:
+                    elif not (
+                        self.strategy._ft_resting_entry_orders
+                        and open_order.ft_order_side == trade.entry_side
+                    ):
+                        # resting_entry_orders manages the price of entry orders
                         self.replace_order(order, open_order, trade)
 
     def handle_cancel_order(

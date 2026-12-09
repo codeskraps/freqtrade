@@ -75,6 +75,12 @@ from freqtrade.plugins.pairlistmanager import PairListManager
 from freqtrade.plugins.protectionmanager import ProtectionManager
 from freqtrade.resolvers import ExchangeResolver, StrategyResolver
 from freqtrade.strategy.interface import IStrategy
+from freqtrade.strategy.resting_orders import (
+    LimitOrder,
+    RestingOrderTracker,
+    entry_key,
+    resting_entry_set,
+)
 from freqtrade.strategy.strategy_wrapper import strategy_safe_wrapper
 from freqtrade.util import FtPrecise, dt_now, get_progress_tracker
 from freqtrade.util.migrations import migrate_data
@@ -496,6 +502,7 @@ class Backtesting:
         self.timedout_entry_orders = 0
         self.timedout_exit_orders = 0
         self.canceled_trade_entries = 0
+        self._resting = RestingOrderTracker()
         self.canceled_entry_orders = 0
         self.replaced_entry_orders = 0
         self.canceled_exit_orders = 0
@@ -1117,8 +1124,16 @@ class Backtesting:
         order_type: str,
         price_precision: float | None,
         precision_mode_price: int,
+        resting: bool = False,
     ) -> tuple[float, float, float, float]:
-        if order_type == "limit":
+        if resting:
+            # A resting entry order (resting_entry_orders): its own price and stake
+            propose_rate = price_to_precision(propose_rate, price_precision, precision_mode_price)
+            if direction == "short":
+                propose_rate = max(propose_rate, row[LOW_IDX])
+            else:
+                propose_rate = min(propose_rate, row[HIGH_IDX])
+        elif order_type == "limit":
             new_rate = strategy_safe_wrapper(
                 self.strategy.custom_entry_price, default_retval=propose_rate
             )(
@@ -1141,12 +1156,13 @@ class Backtesting:
         pos_adjust = trade is not None
         leverage = trade.leverage if trade else 1.0
         if not pos_adjust:
-            try:
-                stake_amount = self.wallets.get_trade_stake_amount(
-                    pair, self.strategy.max_open_trades, update=False
-                )
-            except DependencyException:
-                return 0, 0, 0, 0
+            if not resting:
+                try:
+                    stake_amount = self.wallets.get_trade_stake_amount(
+                        pair, self.strategy.max_open_trades, update=False
+                    )
+                except DependencyException:
+                    return 0, 0, 0, 0
 
             max_leverage = self.exchange.get_max_leverage(pair, stake_amount)
             leverage = (
@@ -1180,7 +1196,7 @@ class Backtesting:
         )
         stake_available = self.wallets.get_available_stake_amount()
 
-        if not pos_adjust:
+        if not pos_adjust and not resting:
             stake_amount = strategy_safe_wrapper(
                 self.strategy.custom_stake_amount, default_retval=stake_amount
             )(
@@ -1205,7 +1221,7 @@ class Backtesting:
 
         return propose_rate, stake_amount_val, leverage, min_stake_amount
 
-    def _enter_trade(
+    def _enter_trade(  # noqa: C901
         self,
         pair: str,
         row: tuple,
@@ -1215,11 +1231,15 @@ class Backtesting:
         requested_rate: float | None = None,
         requested_stake: float | None = None,
         entry_tag1: str | None = None,
+        resting: bool = False,
     ) -> LocalTrade | None:
         """
         :param trade: Trade to adjust - initial entry if None
         :param requested_rate: Adjusted entry rate
         :param requested_stake: Stake amount for adjusted orders (`adjust_entry_price`).
+        :param resting: A resting entry order (resting_entry_orders), priced and sized by
+                        requested_rate and requested_stake. It does not cancel other open
+                        orders, and fills in the backtest loop.
         """
 
         current_time = row[DATE_IDX].to_pydatetime()
@@ -1241,8 +1261,8 @@ class Backtesting:
             self.get_valid_entry_price_and_stake(
                 pair,
                 row,
-                current_rate,
-                stake_amount_,
+                requested_rate if resting and requested_rate else current_rate,
+                requested_stake if resting and requested_stake else stake_amount_,
                 direction,
                 current_time,
                 entry_tag,
@@ -1250,14 +1270,16 @@ class Backtesting:
                 order_type,
                 precision_price,
                 precision_mode_price,
+                resting=resting,
             )
         )
 
         # replace proposed rate if another rate was requested
-        propose_rate = requested_rate if requested_rate else propose_rate
-        stake_amount = requested_stake if requested_stake else stake_amount
+        if not resting:
+            propose_rate = requested_rate if requested_rate else propose_rate
+            stake_amount = requested_stake if requested_stake else stake_amount
         stake_released = False
-        if requested_rate and trade:
+        if requested_rate and trade and not resting:
             # The minimum stake depends on the rate - which differs for replaced orders.
             min_stake_amount = (
                 self.exchange.get_min_pair_stake_amount(
@@ -1304,7 +1326,8 @@ class Backtesting:
             stake_amount = amount * propose_rate / leverage
 
             # Confirm trade entry:
-            if not pos_adjust and not strategy_safe_wrapper(
+            opening = trade is None if resting else not pos_adjust
+            if opening and not strategy_safe_wrapper(
                 self.strategy.confirm_trade_entry, default_retval=True
             )(
                 pair=pair,
@@ -1354,7 +1377,7 @@ class Backtesting:
                     orders=[],
                 )
                 LocalTrade.add_bt_trade(trade)
-            elif self.handle_similar_order(
+            elif not resting and self.handle_similar_order(
                 trade, propose_rate, amount, trade.entry_side, current_time
             ):
                 return None
@@ -1388,7 +1411,8 @@ class Backtesting:
             )
             order._trade_bt = trade
             trade.orders.append(order)
-            self._try_close_open_order(order, trade, current_time, row)
+            if not resting:
+                self._try_close_open_order(order, trade, current_time, row)
             trade.recalc_trade_from_orders()
             if stake_released:
                 self.wallets.update()
@@ -1455,7 +1479,14 @@ class Backtesting:
             if oc:
                 # delete trade due to order timeout
                 return True
-            elif oc is None and self.check_order_replace(trade, order, current_time, row):
+            elif (
+                oc is None
+                and not (
+                    self.strategy._ft_resting_entry_orders
+                    and order.ft_order_side == trade.entry_side
+                )
+                and self.check_order_replace(trade, order, current_time, row)
+            ):
                 # delete trade due to user request
                 self.canceled_trade_entries += 1
                 return True
@@ -1628,6 +1659,152 @@ class Backtesting:
                 self.rejected_dict[pair] = []
             self.rejected_dict[pair].append([row[DATE_IDX], row[ENTER_TAG_IDX]])
 
+    def _enter_resting_orders(
+        self, pair: str, row: tuple, direction: LongShort
+    ) -> LocalTrade | None:
+        """
+        Entry signal with resting_entry_orders: open the trade with the strategy's orders,
+        or with one order as usual if it returns None.
+        """
+        current_time = row[DATE_IDX].to_pydatetime()
+        try:
+            stake_amount = self.wallets.get_trade_stake_amount(
+                pair, self.strategy.max_open_trades, update=False
+            )
+        except DependencyException:
+            return None
+        orders = strategy_safe_wrapper(self.strategy.resting_entry_orders, default_retval=None)(
+            pair=pair,
+            trade=None,
+            current_time=current_time,
+            proposed_rate=row[OPEN_IDX],
+            proposed_stake=stake_amount,
+            side=direction,
+            entry_tag=row[ENTER_TAG_IDX] if len(row) >= ENTER_TAG_IDX + 1 else None,
+        )
+        if orders is None:
+            return self._enter_trade(pair, row, direction)
+        wanted = resting_entry_set(orders, pair, self.strategy.position_adjustment_enable)
+        return self._place_resting_entries(pair, row, direction, None, wanted)
+
+    def _place_resting_entries(
+        self,
+        pair: str,
+        row: tuple,
+        direction: LongShort,
+        trade: LocalTrade | None,
+        orders: list[LimitOrder],
+    ) -> LocalTrade | None:
+        """
+        Place resting entry orders, creating the trade with the first one if trade is None.
+        An order that cannot be placed is left out. They fill in the backtest loop.
+        """
+        rejected: list[LimitOrder] = []
+        for limit_order in orders:
+            count = len(trade.orders) if trade else 0
+            new = self._enter_trade(
+                pair,
+                row,
+                direction,
+                trade=trade,
+                requested_rate=limit_order.price,
+                requested_stake=limit_order.stake,
+                entry_tag1=None if trade is None else (limit_order.tag or trade.enter_tag),
+                resting=True,
+            )
+            if new is None or len(new.orders) == count:
+                rejected.append(limit_order)
+                continue
+            trade = new
+            if limit_order.tag is not None:
+                trade.orders[-1].ft_order_tag = limit_order.tag
+            self._resting.placed(trade, trade.orders[-1], entry_key(trade, limit_order))
+        if trade is not None:
+            self._resting.set_rejected(trade, [entry_key(trade, o) for o in rejected])
+            self._resting.mark_seen(trade, row[DATE_IDX].to_pydatetime())
+            self.wallets.update()
+        return trade
+
+    def _reconcile_resting_entries(
+        self, trade: LocalTrade, row: tuple, current_time: datetime
+    ) -> None:
+        """Make the trade's open entry orders match resting_entry_orders, as live does."""
+        if not self._resting.due(trade, current_time):
+            return
+        if trade.has_open_position and not self.strategy.position_adjustment_enable:
+            self._resting.mark_seen(trade, current_time)
+            return
+        orders = strategy_safe_wrapper(self.strategy.resting_entry_orders, default_retval=None)(
+            pair=trade.pair,
+            trade=trade,  # type: ignore[arg-type]
+            current_time=current_time,
+            proposed_rate=row[OPEN_IDX],
+            proposed_stake=trade.stake_amount,
+            side=trade.trade_direction,
+            entry_tag=trade.enter_tag,
+        )
+        if orders is None:
+            self._resting.mark_seen(trade, current_time)
+            return
+        wanted = resting_entry_set(orders, trade.pair, self.strategy.position_adjustment_enable)
+        open_entries = [o for o in trade.orders if o.ft_is_open and o.side == trade.entry_side]
+        if self._resting.same(trade, wanted, open_entries):
+            self._resting.mark_seen(trade, current_time)
+            return
+        for order in open_entries:
+            self.canceled_entry_orders += 1
+            del trade.orders[trade.orders.index(order)]
+        self._place_resting_entries(trade.pair, row, trade.trade_direction, trade, wanted)
+        if not trade.has_open_orders and trade.nr_of_successful_entries == 0:
+            # Nothing could be placed and nothing filled: as a failed replacement
+            self.canceled_trade_entries += 1
+            LocalTrade.remove_bt_trade(trade)
+        self.wallets.update()
+
+    def _resting_entries_for_candle(
+        self, trade: LocalTrade, row: tuple, current_time: datetime
+    ) -> None:
+        """
+        Steps 3. and 4. of the backtest loop with resting_entry_orders. The exit check at the
+        candle's open sees the trade as it was before this candle; then the entry orders are
+        reconciled, and every open entry order the candle reaches fills, the best price first.
+        Fills of this candle count for exits from the next candle on.
+        """
+        if trade.has_open_position:
+            self._check_trade_exit(trade, row, current_time)  # Place exit order if necessary
+        if not trade.is_open or any(o.side == trade.exit_side for o in trade.open_orders):
+            return
+        self._reconcile_resting_entries(trade, row, current_time)
+        if trade not in LocalTrade.bt_trades_open_pp[trade.pair]:
+            return
+        entries = sorted(
+            (o for o in trade.orders if o.ft_is_open and o.side == trade.entry_side),
+            key=lambda o: o.ft_price,
+            reverse=not trade.is_short,
+        )
+        filled = False
+        for order in entries:
+            filled = self._try_close_open_order(order, trade, current_time, row) or filled
+        if filled:
+            self.wallets.update()
+
+    def _check_entries_and_exits(
+        self, trade: LocalTrade, row: tuple, current_time: datetime
+    ) -> None:
+        """Steps 3. and 4. of the backtest loop."""
+        if self.strategy._ft_resting_entry_orders:
+            self._resting_entries_for_candle(trade, row, current_time)
+            return
+
+        # 3. Process entry orders.
+        order = trade.select_order(trade.entry_side, is_open=True)
+        if self._try_close_open_order(order, trade, current_time, row):
+            self.wallets.update()
+
+        # 4. Create exit orders (if any)
+        if trade.has_open_position:
+            self._check_trade_exit(trade, row, current_time)  # Place exit order if necessary
+
     def backtest_loop(
         self,
         row: tuple,
@@ -1665,21 +1842,19 @@ class Backtesting:
             and not PairLocks.is_pair_locked(pair, row[DATE_IDX], trade_dir)
         ):
             if self.trade_slot_available(LocalTrade.bt_open_open_trade_count):
-                trade = self._enter_trade(pair, row, trade_dir)
+                trade = (
+                    self._enter_resting_orders(pair, row, trade_dir)
+                    if self.strategy._ft_resting_entry_orders
+                    else self._enter_trade(pair, row, trade_dir)
+                )
                 if trade:
                     self.wallets.update()
             else:
                 self._collate_rejected(pair, row)
 
         for trade in list(LocalTrade.bt_trades_open_pp[pair]):
-            # 3. Process entry orders.
-            order = trade.select_order(trade.entry_side, is_open=True)
-            if self._try_close_open_order(order, trade, current_time, row):
-                self.wallets.update()
-
-            # 4. Create exit orders (if any)
-            if trade.has_open_position:
-                self._check_trade_exit(trade, row, current_time)  # Place exit order if necessary
+            # 3. Process entry orders, 4. create exit orders (if any)
+            self._check_entries_and_exits(trade, row, current_time)
 
             # 5. Process exit orders.
             order = trade.select_order(trade.exit_side, is_open=True)
