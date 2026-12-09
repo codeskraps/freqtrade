@@ -21,6 +21,7 @@ code, no features yet); the live bot stays on stock Freqtrade.
 | 3 | No stoploss, and the minimum order rounded up to the size step | Fork | Small to medium |
 | 4 | Hedge book: HYPE spot long + HYPE perp short, kept outside Freqtrade's trades | Fork + strategy | 1 to 1.5 weeks |
 | 5 | Multiple limit orders per pair | Fork | Large |
+| - | Shorts follow `can_short` in the API and force entries | Fork | Small, done |
 | - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
 | - | Add margin to isolated positions | Fork | Medium, optional |
 | - | Trade count shows more trades than wins + losses | FreqDroid | Small |
@@ -198,6 +199,15 @@ before a pull request.
 
 Cheaper for the backtest gap alone: `--timeframe-detail 1m` checks adds every minute, at a large memory cost (a full
 2020-2026 run already peaks around 7 GB).
+
+## Shorts follow can_short
+
+Done (2026-12-09, commit `rpc: shorts follow the strategy's can_short`). On futures with `can_short = False`,
+`/show_config` reported `short_allowed: true` (it only checked the trading mode), so FreqUI and FreqDroid offered shorts,
+and a force entry with side short opened one, past the strategy. Now `short_allowed` is false for such a strategy
+(webserver mode, with no bot, keeps the trading-mode check), a short force entry is refused, and Telegram's `/help`
+lists `/forceshort` only when the strategy can short. No setting: stock behaviour here is a bug, and a good first
+upstream pull request. Tests in `tests/rpc/test_rpc_can_short.py`. Not deployed yet.
 
 ## Crypto and HIP-3 in one pairlist
 
