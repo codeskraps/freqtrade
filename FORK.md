@@ -82,8 +82,8 @@ wanted; unfilled timeouts use the order's own date; funding fees use `date_last_
 `close_date`. One reader needed a fix: `handle_onexchange_order` fetched exchange orders from `open_date`, now from the
 first order. Known effects: a first entry filled in parts counts from its last fill once closed (the order's
 `lastTradeTimestamp`); `--export signals` takes the candle before the fill. Open trades from before the deploy move on
-their next entry fill. Tests: `tests/freqtradebot/test_open_date_from_fill.py`. LadderFlip can then drop its
-`fill_ms` custom data and use `trade.open_date_utc`.
+their next entry fill. Tests: `tests/freqtradebot/test_open_date_from_fill.py`. LadderFlip keeps its `fill_ms`
+custom data while the live bot runs stock Freqtrade; once both bots run the fork it can use `trade.open_date_utc`.
 
 Want: a trade's age counts from its first fill, not from when its first limit order was placed.
 
