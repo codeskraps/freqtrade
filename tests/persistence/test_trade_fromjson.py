@@ -248,7 +248,8 @@ def test_trade_serialize_load_back(fee):
 
     assert tjson.get("trade_id") == trade.id
     assert tjson.get("quote_currency") == trade.stake_currency
-    assert tjson.get("stop_loss_abs") == trade.stop_loss
+    # No stop (stop_loss 0) is serialized as None
+    assert tjson.get("stop_loss_abs") == (trade.stop_loss or None)
     assert tjson.get("initial_stop_loss_abs") == trade.initial_stop_loss
 
     excluded_o = [

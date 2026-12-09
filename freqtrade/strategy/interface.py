@@ -73,8 +73,9 @@ class IStrategy(ABC, HyperStrategyMixin):
     minimal_roi: dict = {}
     use_custom_roi: bool = False
 
-    # associated stoploss
-    stoploss: float
+    # associated stoploss. None: trades have no stoploss unless custom_stoploss
+    # (or a positive trailing stop) sets one.
+    stoploss: float | None
 
     # max open trades for the strategy
     max_open_trades: IntOrInf
@@ -464,6 +465,7 @@ class IStrategy(ABC, HyperStrategyMixin):
         Custom stoploss logic, returning the new distance relative to current_rate (as ratio).
         e.g. returning -0.05 would create a stoploss 5% below current_rate.
         The custom stoploss can never be below self.stoploss, which serves as a hard maximum loss.
+        With stoploss = None, the first value returned sets the trade's stop.
 
         For full documentation please go to https://www.freqtrade.io/en/stable/strategy-advanced/
 
@@ -1570,7 +1572,8 @@ class IStrategy(ABC, HyperStrategyMixin):
         # Initiate stoploss with open_rate. Does nothing if stoploss is already set.
         trade.adjust_stop_loss(trade.open_rate, stop_loss_value, initial=True)
 
-        dir_correct = (
+        # A trade without a stop is never on the wrong side of it.
+        dir_correct = not trade.has_stop_loss or (
             trade.stop_loss < (low or current_rate)
             if not trade.is_short
             else trade.stop_loss > (high or current_rate)
@@ -1653,8 +1656,13 @@ class IStrategy(ABC, HyperStrategyMixin):
             bound_profit=bound_profit,
         )
 
-        sl_higher_long = trade.stop_loss >= (low or current_rate) and not trade.is_short
-        sl_lower_short = trade.stop_loss <= (high or current_rate) and trade.is_short
+        # A trade without a stop (strategy stoploss None) can still be liquidated.
+        sl_higher_long = (
+            trade.has_stop_loss and trade.stop_loss >= (low or current_rate) and not trade.is_short
+        )
+        sl_lower_short = (
+            trade.has_stop_loss and trade.stop_loss <= (high or current_rate) and trade.is_short
+        )
         liq_higher_long = (
             trade.liquidation_price
             and trade.liquidation_price >= (low or current_rate)

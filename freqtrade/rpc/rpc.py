@@ -276,19 +276,24 @@ class RPC:
                         self._freqtrade.config["fiat_display_currency"],
                     )
 
-                # Calculate guaranteed profit (in case of trailing stop)
-                stop_entry = trade.calculate_profit(trade.stop_loss)
+                stoploss_entry_dist: float | None = None
+                stoploss_entry_dist_ratio: float | None = None
+                stoploss_current_dist: float | None = None
+                stoploss_current_dist_ratio: float | None = None
+                if trade.has_stop_loss:
+                    # Calculate guaranteed profit (in case of trailing stop)
+                    stop_entry = trade.calculate_profit(trade.stop_loss)
 
-                stoploss_entry_dist = stop_entry.profit_abs
-                stoploss_entry_dist_ratio = stop_entry.profit_ratio
+                    stoploss_entry_dist = stop_entry.profit_abs
+                    stoploss_entry_dist_ratio = stop_entry.profit_ratio
 
-                # calculate distance to stoploss
-                stoploss_current_dist = price_to_precision(
-                    trade.stop_loss - current_rate,
-                    trade.price_precision,
-                    trade.precision_mode_price,
-                )
-                stoploss_current_dist_ratio = stoploss_current_dist / current_rate
+                    # calculate distance to stoploss
+                    stoploss_current_dist = price_to_precision(
+                        trade.stop_loss - current_rate,
+                        trade.price_precision,
+                        trade.precision_mode_price,
+                    )
+                    stoploss_current_dist_ratio = stoploss_current_dist / current_rate
 
                 trade_dict = trade.to_json()
                 trade_dict.update(
@@ -303,10 +308,22 @@ class RPC:
                         "total_profit_fiat": total_profit_fiat,
                         "total_profit_ratio": total_profit_ratio,
                         "stoploss_current_dist": stoploss_current_dist,
-                        "stoploss_current_dist_ratio": round(stoploss_current_dist_ratio, 8),
-                        "stoploss_current_dist_pct": round(stoploss_current_dist_ratio * 100, 2),
+                        "stoploss_current_dist_ratio": (
+                            round(stoploss_current_dist_ratio, 8)
+                            if stoploss_current_dist_ratio is not None
+                            else None
+                        ),
+                        "stoploss_current_dist_pct": (
+                            round(stoploss_current_dist_ratio * 100, 2)
+                            if stoploss_current_dist_ratio is not None
+                            else None
+                        ),
                         "stoploss_entry_dist": stoploss_entry_dist,
-                        "stoploss_entry_dist_ratio": round(stoploss_entry_dist_ratio, 8),
+                        "stoploss_entry_dist_ratio": (
+                            round(stoploss_entry_dist_ratio, 8)
+                            if stoploss_entry_dist_ratio is not None
+                            else None
+                        ),
                         "open_orders": oo_details,
                         "nr_of_successful_entries": trade.nr_of_successful_entries,
                     }

@@ -985,19 +985,22 @@ class Telegram(RPCHandler):
                     )
 
                 # Adding stoploss and stoploss percentage only if it is not None
-                lines.append(
-                    f"{_kv('Stoploss', round_value(r['stop_loss_abs'], 8))} "
-                    + (
-                        f"<code>({format_pct(r['stop_loss_ratio'])})</code>"
-                        if r["stop_loss_ratio"]
-                        else ""
+                if r["stop_loss_abs"] is None:
+                    lines.append(_kv("Stoploss", "None"))
+                else:
+                    lines.append(
+                        f"{_kv('Stoploss', round_value(r['stop_loss_abs'], 8))} "
+                        + (
+                            f"<code>({format_pct(r['stop_loss_ratio'])})</code>"
+                            if r["stop_loss_ratio"]
+                            else ""
+                        )
                     )
-                )
-                lines.append(
-                    "<b>Stoploss distance:</b> "
-                    f"<code>{round_value(r['stoploss_current_dist'], 8)}</code> "
-                    f"<code>({format_pct(r['stoploss_current_dist_ratio'])})</code>"
-                )
+                    lines.append(
+                        "<b>Stoploss distance:</b> "
+                        f"<code>{round_value(r['stoploss_current_dist'], 8)}</code> "
+                        f"<code>({format_pct(r['stoploss_current_dist_ratio'])})</code>"
+                    )
                 if open_orders := r.get("open_orders"):
                     lines.append(
                         _kv("Open Order", open_orders)

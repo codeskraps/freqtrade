@@ -896,10 +896,9 @@ class FtConfig(_ConfigModel):
     amount_reserve_percent: float | MISSING = Field(
         default=MISSING, ge=0.0, le=0.5, description="Percentage of amount to reserve."
     )
-    stoploss: float | MISSING = Field(
+    stoploss: Annotated[float, Field(lt=0)] | MISSING | None = Field(
         default=MISSING,
-        lt=0,
-        description=f"Value (as ratio) to use as Stoploss value. {_IN_STRATEGY}",
+        description=f"Value (as ratio) to use as Stoploss value, null for none. {_IN_STRATEGY}",
     )
     trailing_stop: bool | MISSING = Field(
         default=MISSING, description=f"Enable or disable trailing stop. {_IN_STRATEGY}"

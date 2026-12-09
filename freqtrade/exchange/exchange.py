@@ -1113,13 +1113,14 @@ class Exchange(LoggingMixin):
         self,
         pair: str,
         price: float,
-        stoploss: float,
+        stoploss: float | None,
         leverage: float = 1.0,
         *,
         for_entry: bool = False,
     ) -> float | None:
         """
         Get the minimum stake amount for a pair, including reserves.
+        :param stoploss: Stoploss as ratio. None (no stoploss) reserves for the amount only.
         :param for_entry: The stake will be used to size an entry order. Makes sure the order is
             still above the minimum cost once its amount is truncated to the amount precision.
             Not necessary when checking an existing position, as its amount is already truncated.
@@ -1166,7 +1167,7 @@ class Exchange(LoggingMixin):
         self,
         pair: str,
         price: float,
-        stoploss: float,
+        stoploss: float | None,
         limit: Literal["min", "max"],
         leverage: float = 1.0,
     ) -> float | None:
@@ -1184,6 +1185,9 @@ class Exchange(LoggingMixin):
             margin_reserve: float = 1.0 + self._config.get(
                 "amount_reserve_percent", DEFAULT_AMOUNT_RESERVE_PERCENT
             )
+            if stoploss is None:
+                # No stoploss: reserve for the amount only
+                stoploss = 0.0
             stoploss_reserve = margin_reserve / (1 - abs(stoploss)) if abs(stoploss) != 1 else 1.5
             # it should not be more than 50%
             stoploss_reserve = max(min(stoploss_reserve, 1.5), 1)

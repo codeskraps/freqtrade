@@ -23,10 +23,11 @@ class PrecisionFilter(IPairList):
                 "stoploss key to your configuration (overwrites eventual strategy settings)."
             )
         self._stoploss = self._config["stoploss"]
-        self._enabled = self._stoploss != 0
+        # 0, or None (a strategy without a stoploss): nothing to check
+        self._enabled = bool(self._stoploss)
 
         # Precalculate sanitized stoploss value to avoid recalculation for every pair
-        self._stoploss = 1 - abs(self._stoploss)
+        self._stoploss = 1 - abs(self._stoploss or 0)
 
     @property
     def needstickers(self) -> bool:

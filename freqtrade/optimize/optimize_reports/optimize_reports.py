@@ -719,7 +719,7 @@ def generate_strategy_stats(
         "freqaimodel": config.get("freqaimodel", None),
         "freqai_identifier": config.get("freqai", {}).get("identifier", None),
         # Parameters relevant for backtesting
-        "stoploss": config["stoploss"],
+        "stoploss": config.get("stoploss"),
         "trailing_stop": config.get("trailing_stop", False),
         "trailing_stop_positive": config.get("trailing_stop_positive"),
         "trailing_stop_positive_offset": config.get("trailing_stop_positive_offset", 0.0),

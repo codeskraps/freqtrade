@@ -317,7 +317,8 @@ class Order(ModelBase):
             if trade.nr_of_successful_entries == 1:
                 trade.initial_stop_loss_pct = None
                 trade.is_stop_loss_trailing = False
-            trade.adjust_stop_loss(trade.open_rate, trade.stop_loss_pct)
+            if trade.has_stop_loss:
+                trade.adjust_stop_loss(trade.open_rate, trade.stop_loss_pct)
 
     @staticmethod
     def update_orders(orders: list["Order"], order: CcxtOrder):
@@ -467,7 +468,18 @@ class LocalTrade:
     record_version: int = 2
 
     @property
+    def has_stop_loss(self) -> bool:
+        """
+        True if the trade has a stoploss.
+        A trade has none when the strategy sets stoploss = None and no custom_stoploss
+        or trailing stop has set one (stop_loss stays 0, as before the first stop is set).
+        """
+        return bool(self.stop_loss)
+
+    @property
     def stoploss_or_liquidation(self) -> float:
+        if not self.has_stop_loss:
+            return self.liquidation_price or 0.0
         if self.liquidation_price:
             if self.is_short:
                 return min(self.stop_loss, self.liquidation_price)
@@ -733,7 +745,7 @@ class LocalTrade:
             "profit_abs": self.close_profit_abs,
             "exit_reason": self.exit_reason,
             "exit_order_status": self.exit_order_status,
-            "stop_loss_abs": self.stop_loss,
+            "stop_loss_abs": self.stop_loss if self.has_stop_loss else None,
             "stop_loss_ratio": self.stop_loss_pct if self.stop_loss_pct else None,
             "stop_loss_pct": (self.stop_loss_pct * 100) if self.stop_loss_pct else None,
             "stoploss_last_update": (
@@ -1312,7 +1324,7 @@ class LocalTrade:
             self.stake_amount = float(current_stake) / (self.leverage or 1.0)
             self.fee_open_cost = self.fee_open * float(max_stake_amount)
             self.recalc_open_trade_value()
-            if self.stop_loss_pct is not None and self.open_rate is not None:
+            if self.has_stop_loss and self.stop_loss_pct is not None and self.open_rate is not None:
                 self.adjust_stop_loss(self.open_rate, self.stop_loss_pct)
         elif is_closing and total_stake > 0:
             # Close profit abs / maximum owned
@@ -1568,8 +1580,12 @@ class LocalTrade:
             return len(LocalTrade.bt_trades) + len(LocalTrade.bt_trades_open)
 
     @staticmethod
-    def stoploss_reinitialization(desired_stoploss: float):
-        """Adjust initial Stoploss to desired stoploss for all open trades."""
+    def stoploss_reinitialization(desired_stoploss: float | None):
+        """
+        Adjust initial Stoploss to desired stoploss for all open trades.
+        With desired_stoploss None (no stoploss), the initial stop is removed;
+        custom_stoploss can set a stop again on the next check.
+        """
         trade: Trade
         for trade in Trade.get_open_trades():
             logger.info(f"Found open trade: {trade}")
@@ -1582,6 +1598,11 @@ class LocalTrade:
                 # Force reset of stoploss
                 trade.stop_loss = 0.0
                 trade.initial_stop_loss_pct = None
+                if desired_stoploss is None:
+                    trade.stop_loss_pct = None
+                    trade.initial_stop_loss = 0.0
+                    logger.info("Stoploss removed (strategy stoploss is None).")
+                    continue
                 trade.adjust_stop_loss(trade.open_rate, desired_stoploss)
                 logger.info(f"New stoploss: {trade.stop_loss}.")
 
@@ -1635,7 +1656,7 @@ class LocalTrade:
             close_profit_abs=data.get("close_profit_abs", data.get("profit_abs")),
             exit_reason=data["exit_reason"],
             exit_order_status=data.get("exit_order_status"),
-            stop_loss=data["stop_loss_abs"],
+            stop_loss=data["stop_loss_abs"] or 0.0,
             stop_loss_pct=data["stop_loss_ratio"],
             initial_stop_loss=data["initial_stop_loss_abs"],
             initial_stop_loss_pct=data["initial_stop_loss_ratio"],

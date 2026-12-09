@@ -202,7 +202,7 @@ class RPCManager:
         stake_currency = config["stake_currency"]
         stake_amount = config["stake_amount"]
         minimal_roi = config["minimal_roi"]
-        stoploss = config["stoploss"]
+        stoploss = config.get("stoploss")
         trailing_stop = config["trailing_stop"]
         timeframe = config["timeframe"]
         exchange_name = config["exchange"]["name"]

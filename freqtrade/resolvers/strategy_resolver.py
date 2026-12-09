@@ -111,7 +111,10 @@ class StrategyResolver(IResolver):
         elif hasattr(strategy, attribute):
             val = getattr(strategy, attribute)
             # None's cannot exist in the config, so do not copy them
-            if val is not None:
+            # (except stoploss = None: a strategy without a stoploss, which the config must show)
+            if val is None and attribute == "stoploss":
+                config[attribute] = None
+            elif val is not None:
                 # max_open_trades set to -1 in the strategy will be copied as infinity in the config
                 if attribute == "max_open_trades" and val == -1:
                     config[attribute] = float("inf")
@@ -133,7 +136,7 @@ class StrategyResolver(IResolver):
                     key=lambda t: t[0],
                 )
             )
-        if hasattr(strategy, "stoploss"):
+        if hasattr(strategy, "stoploss") and strategy.stoploss is not None:
             strategy.stoploss = float(strategy.stoploss)
         if hasattr(strategy, "max_open_trades") and strategy.max_open_trades < 0:
             strategy.max_open_trades = float("inf")
@@ -155,6 +158,13 @@ class StrategyResolver(IResolver):
             raise ImportError(
                 f"Impossible to load Strategy '{strategy.__class__.__name__}'. "
                 f"Order-time-in-force mapping is incomplete."
+            )
+        if getattr(strategy, "stoploss", 0) is None and strategy.order_types.get(
+            "stoploss_on_exchange"
+        ):
+            raise ImportError(
+                f"Impossible to load Strategy '{strategy.__class__.__name__}'. "
+                "stoploss_on_exchange needs a stoploss, but stoploss is None."
             )
         trading_mode = strategy.config.get("trading_mode", TradingMode.SPOT)
 

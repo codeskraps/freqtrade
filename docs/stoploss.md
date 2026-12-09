@@ -145,6 +145,28 @@ For example, simplified math:
 * the stop loss is defined at -10%
 * the stop loss would get triggered once the asset drops below 90$
 
+### No Stop Loss
+
+A strategy can run without a stop loss by setting it to `None`:
+
+``` python
+    stoploss = None
+```
+
+Trades then have no stop: they never exit with `stop_loss`, but can still be liquidated (futures).
+Each trade can still get a stop of its own:
+
+* With `use_custom_stoploss = True`, `custom_stoploss()` is called for trades without a stop, and the first value it returns sets the trade's stop (from then on it behaves like any stop: it only moves in the trade's favor).
+* With `trailing_stop` and `trailing_stop_positive`, a stop is set once the profit reaches `trailing_stop_positive_offset`. The plain trailing stop (which trails `stoploss`) does nothing without a stop loss.
+
+Other effects:
+
+* The minimum stake only reserves `amount_reserve_percent`, as for a position adjustment (see [Minimum trade stake](configuration.md#minimum-trade-stake)).
+* `stoploss_on_exchange` needs a stop loss: the strategy is refused with `stoploss = None` and `stoploss_on_exchange` enabled.
+* The `PrecisionFilter` pairlist needs a stop loss, as before.
+* The API, FreqUI and Telegram show no stop (`stop_loss_abs` and the stoploss distances are `null`) for trades without one.
+* When a running bot changes to `stoploss = None`, the stops of its open trades are removed on startup (or `/reload_config`), except stops already moved by a trailing or custom stop loss.
+
 ### Trailing Stop Loss
 
 The initial value for this is `stoploss`, just as you would define your static Stop loss.
