@@ -90,6 +90,8 @@ class FtHas(TypedDict, total=False):
     has_delisting: bool
     # Demo mode - this is not sandbox but an exchange-provided demo mode.
     supports_demo_trading: bool
+    # fetchOpenOrders without a symbol returns the open orders of all pairs (poll_open_orders)
+    fetch_open_orders_all: bool
 
 
 class Ticker(TypedDict):

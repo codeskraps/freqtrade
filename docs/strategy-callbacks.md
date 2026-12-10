@@ -1247,7 +1247,7 @@ class DigDeeperStrategy(IStrategy):
 A filled order leaves both the set and the open orders, so it does not cause a replacement. A changed set replaces only the orders that changed.
 
 !!! Warning "Exchange limits"
-    Each resting order is polled with its own request, and reserves margin or balance on the exchange from its placement.
+    Each resting order is polled with its own request (unless `exchange.poll_open_orders` is enabled, where the exchange supports it), and reserves margin or balance on the exchange from its placement.
     Several trades with many resting orders each can hit the exchange's rate limits.
     Keep the set stable: a stake or amount that changes with each candle (for example one derived from the wallet balance) replaces that order each time.
 

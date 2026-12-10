@@ -180,6 +180,7 @@ class Exchange(LoggingMixin):
         # Set to true per-stream for exchanges with tested websocket support
         "ws_enabled": {"ohlcv": False, "orderbook": False},
         "has_delisting": False,  # Set to true for exchanges that have delisting pair checks
+        "fetch_open_orders_all": False,  # fetchOpenOrders without a symbol: all pairs
     }
     _ft_has: FtHas = {}
     _ft_has_futures: FtHas = {}
@@ -406,6 +407,7 @@ class Exchange(LoggingMixin):
         self.validate_pricing(config["entry_pricing"])
         self.validate_orderflow(config["exchange"])
         self.validate_demo_trading(config["exchange"])
+        self.validate_poll_open_orders(config["exchange"])
         self.validate_freqai(config)
 
         self._set_startup_candle_count(config)
@@ -922,6 +924,13 @@ class Exchange(LoggingMixin):
                 raise ConfigurationError(f"Demo trading is not supported for {self.name}.")
             else:
                 logger.info(f"Demo trading enabled for {self.name}")
+
+    def validate_poll_open_orders(self, exchange_conf: dict) -> None:
+        """poll_open_orders needs an exchange that returns the open orders of all pairs at once."""
+        if exchange_conf.get("poll_open_orders", False) and not (
+            self.get_option("fetch_open_orders_all") and self.exchange_has("fetchOpenOrders")
+        ):
+            raise ConfigurationError(f"poll_open_orders is not supported for {self.name}.")
 
     def validate_required_startup_candles(self, startup_candles: int, timeframe: str) -> int:
         """
@@ -2070,6 +2079,36 @@ class Exchange(LoggingMixin):
 
         else:
             return self._fetch_orders(pair, since, params=params)
+
+    def _fetch_open_orders_params(self) -> list[dict]:
+        """The params of each fetchOpenOrders call that together return all open orders."""
+        return [{}]
+
+    @retrier
+    def fetch_open_orders_all(self) -> dict[str, CcxtOrder]:
+        """
+        The open orders of all pairs, by order id, in one call (or one per group of markets
+        the exchange needs, see _fetch_open_orders_params). Used by poll_open_orders.
+        In dry-run, the open dry-run orders, each checked for a fill as fetch_order does.
+        """
+        if self._config["dry_run"]:
+            open_ids = [i for i, o in self._dry_run_open_orders.items() if o["status"] == "open"]
+            dry_orders = [self.fetch_dry_run_order(order_id) for order_id in open_ids]
+            return {o["id"]: o for o in dry_orders if o["status"] == "open"}
+        try:
+            orders: list[CcxtOrder] = []
+            for params in self._fetch_open_orders_params():
+                orders.extend(self._api.fetch_open_orders(params=params))
+            self._log_exchange_response("fetch_open_orders", orders)
+            return {o["id"]: self._order_contracts_to_amount(o) for o in orders}
+        except ccxt.DDoSProtection as e:
+            raise DDosProtection(e) from e
+        except (ccxt.OperationFailed, ccxt.ExchangeError) as e:
+            raise TemporaryError(
+                f"Could not fetch open orders due to {e.__class__.__name__}. Message: {e}"
+            ) from e
+        except ccxt.BaseError as e:
+            raise OperationalException(e) from e
 
     @retrier
     def fetch_trading_fees(self) -> dict[str, Any]:

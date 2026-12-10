@@ -45,6 +45,7 @@ class Hyperliquid(Exchange):
         "download_data_parallel_quick": False,
         # Hyperliquid's orderbook only updates every ~5 seconds
         "ws_enabled": {"ohlcv": True, "orderbook": False},
+        "fetch_open_orders_all": True,
     }
     _ft_has_futures: FtHas = {
         "stoploss_on_exchange": True,
@@ -373,6 +374,10 @@ class Hyperliquid(Exchange):
         self._log_exchange_response("fetch_order2", order)
 
         return order
+
+    def _fetch_open_orders_params(self) -> list[dict]:
+        # One call per perp dex: the first one (with spot), then each HIP-3 dex
+        return [{}] + [{"dex": dex} for dex in self._get_configured_hip3_dexes()]
 
     def fetch_orders(
         self, pair: str, since: datetime, params: dict | None = None

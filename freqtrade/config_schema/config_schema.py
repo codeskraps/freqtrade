@@ -297,6 +297,14 @@ class ExchangeConfig(_ConfigModel):
     markets_refresh_interval: int = Field(
         default=60, description="Interval for refreshing market data in minutes."
     )
+    poll_open_orders: bool = Field(
+        default=False,
+        description=(
+            "Fetch the open orders of all pairs once per loop, and fetch an order on its "
+            "own only when it left the open orders or filled more. Only for exchanges that "
+            "support it."
+        ),
+    )
     skip_open_order_update: bool = Field(
         default=False,
         description=(

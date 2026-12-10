@@ -192,6 +192,9 @@ class FreqtradeBot(LoggingMixin):
             self._liq_warn_cache: TTLCache = TTLCache(maxsize=200, ttl=86400)
             # Resting order sets (resting_entry_orders / resting_exit_orders): state per trade.
             self._resting = RestingOrderTracker()
+            # poll_open_orders: the open orders of all pairs, fetched once per loop
+            self._poll_open_orders = self.config["exchange"].get("poll_open_orders", False)
+            self._open_orders_snapshot: dict[str, CcxtOrder] | None = None
             LoggingMixin.__init__(self, logger, timeframe_secs)
 
             self._schedule = FtScheduler()
@@ -1143,7 +1146,9 @@ class FreqtradeBot(LoggingMixin):
         dropped = not wanted and trade.nr_of_successful_entries == 0
         reason = constants.CANCEL_REASON["USER_CANCEL" if dropped else "REPLACE"]
         for open_order in cancel:
-            order = self.exchange.fetch_order(open_order.order_id, trade.pair)
+            order = self._unchanged_open_order(open_order) or self.exchange.fetch_order(
+                open_order.order_id, trade.pair
+            )
             self.handle_cancel_enter(trade, order, open_order, reason, replacing=not dropped)
         Trade.commit()
         if dropped:
@@ -1192,7 +1197,9 @@ class FreqtradeBot(LoggingMixin):
         )
         filled = filled_amount(trade)
         for open_order in cancel:
-            order = self.exchange.fetch_order(open_order.order_id, trade.pair)
+            order = self._unchanged_open_order(open_order) or self.exchange.fetch_order(
+                open_order.order_id, trade.pair
+            )
             self.handle_cancel_exit(trade, order, open_order, constants.CANCEL_REASON["REPLACE"])
         Trade.commit()
         if not trade.is_open or not self._cancelled(trade, cancel, filled):
@@ -2134,11 +2141,14 @@ class FreqtradeBot(LoggingMixin):
         Timeout setting takes priority over limit order adjustment request.
         :return: None
         """
+        self._refresh_open_orders_snapshot()
         for trade in Trade.get_open_trades():
             open_order: Order
             for open_order in trade.open_orders:
                 try:
-                    order = self.exchange.fetch_order(open_order.order_id, trade.pair)
+                    order = self._unchanged_open_order(open_order) or self.exchange.fetch_order(
+                        open_order.order_id, trade.pair
+                    )
 
                 except ExchangeError:
                     logger.info(
@@ -2166,6 +2176,35 @@ class FreqtradeBot(LoggingMixin):
                     ):
                         # resting_entry_orders / resting_exit_orders manage their prices
                         self.replace_order(order, open_order, trade)
+
+    def _refresh_open_orders_snapshot(self) -> None:
+        """poll_open_orders: fetch the open orders of all pairs, once per loop."""
+        self._open_orders_snapshot = None
+        if not self._poll_open_orders:
+            return
+        try:
+            self._open_orders_snapshot = self.exchange.fetch_open_orders_all()
+        except ExchangeError as e:
+            logger.warning(f"Could not fetch the open orders, fetching each order instead: {e}")
+
+    def _unchanged_open_order(self, order_obj: Order) -> CcxtOrder | None:
+        """
+        The order as the open-orders snapshot of this loop has it, if it is still open and
+        nothing more of it filled; None otherwise (no snapshot, not in it, or a new fill):
+        then the order is fetched on its own.
+        """
+        if self._open_orders_snapshot is None:
+            return None
+        order = self._open_orders_snapshot.get(order_obj.order_id)
+        if (
+            order is None
+            or order.get("status") != "open"
+            or not isclose(
+                order.get("filled") or 0.0, order_obj.safe_filled, abs_tol=constants.MATH_CLOSE_PREC
+            )
+        ):
+            return None
+        return order
 
     def handle_cancel_order(
         self, order: CcxtOrder, order_obj: Order, trade: Trade, reason: str, replacing: bool = False
