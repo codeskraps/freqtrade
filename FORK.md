@@ -12,8 +12,8 @@ Status (2026-12-09): items 1, 2, 3a, 3b, can-short, backtest speed, isolated mar
 Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv,
 test runner, image build and the sats test-bed procedure are in `CLAUDE.md` and `fork/`. The **sats dry run runs the
 fork image** (deploys in `bots:docs/SATS_SERVER.md`); the live bot stays on stock Freqtrade. Left: 4 (the hedge), and
-before 5b goes live, 5c (2026-12-10): Hyperliquid's rate limits and margin with many resting orders (A done; B, C, D
-left).
+before 5b goes live, 5c (2026-12-10): Hyperliquid's rate limits and margin with many resting orders (A and B done;
+C, D left).
 
 ## Summary
 
@@ -382,14 +382,21 @@ Plan:
   run `split_refused_exits` on the whole set and place only its missing orders. Tests: the
   `test_changed_set_replaces_only_the_difference` / `..._the_changed_take_profits` tests (live and backtest),
   `test_fill_while_cancelling_retries_next_loop`. Docs: `strategy-callbacks.md` (resting entry and exit orders).
-- **B. One open-orders poll a loop** (new commit, a setting with default per-order polling, as stock; name to
-  decide, e.g. `exchange.poll_open_orders`). Once per loop, `fetch_open_orders()` per perp dex (main dex plus
-  `_get_configured_hip3_dexes`), weight 20 each. An order in the snapshot with the filled amount the bot already
-  has is left as is (timeouts still checked against the snapshot's order); an order missing from it, or with a new
-  fill, gets the stock `fetch_order`. An order placed after the snapshot is missing, so it gets the fetch: no order
-  is lost, a change is seen at most one loop later. The reconcile uses the snapshot instead of its `fetch_order`
-  before each cancel. 110 orders: from 220 weight a loop to about 20 plus 2 per changed order. Upstream candidate
-  (any exchange with a cheap all-orders call), behind an `_ft_has` flag.
+- **B. One open-orders poll a loop: done** (2026-12-10, commit `exchange: poll the open orders of all pairs once
+  per loop (poll_open_orders)`). Setting `exchange.poll_open_orders` (default false: one `fetch_order` per open
+  order, as stock). On, `manage_open_orders` starts with `Exchange.fetch_open_orders_all()` (`fetchOpenOrders`
+  without a symbol; Hyperliquid one call per perp dex, `_fetch_open_orders_params`: the main dex with spot, then
+  each of `hip3_dexes`) and `FreqtradeBot._unchanged_open_order` hands an order in it that is still open with the
+  filled amount the bot has to the stock code in place of the `fetch_order` dict; an order missing from it (filled,
+  cancelled, placed after it) or with a new fill is fetched on its own. The resting reconcile uses the same snapshot
+  before each cancel. A failed snapshot falls back to fetching each order for that loop. Exchanges opt in with
+  `_ft_has["fetch_open_orders_all"]` (only Hyperliquid); the setting on another exchange is refused at startup
+  (`validate_poll_open_orders`). Dry run: the snapshot is the open dry-run orders, each checked for a fill as
+  `fetch_order` does, so sats runs the same path with no exchange calls. Upstream hooks: two lines in
+  `manage_open_orders`, one `_ft_has` key. Tests: `tests/exchange/test_fetch_open_orders_all.py`,
+  `tests/freqtradebot/test_poll_open_orders.py` (setting on and off). Docs: `configuration.md` (exchange table),
+  `strategy-callbacks.md` (exchange limits note). 110 open orders: from 220 weight a loop to 20 plus 2 per changed
+  order. Not on sats yet (no strategy there rests many orders).
 - **C. API meter for dry runs** (new commit, a setting, off by default). Count, per minute, the IP weight and the
   address requests the loop would have used live (fetches, placements, cancels, with Hyperliquid's weights) and
   log them, so sats measures the budget before the live bot.
