@@ -18,9 +18,11 @@ from freqtrade.exceptions import (
     TemporaryError,
 )
 from freqtrade.exchange import Exchange
+from freqtrade.exchange.api_meter import ApiCost
 from freqtrade.exchange.common import retrier
 from freqtrade.exchange.exchange_types import CcxtBalances, CcxtOrder, CcxtPosition, FtHas
-from freqtrade.util.datetime_helpers import dt_from_ts
+from freqtrade.exchange.exchange_utils_timeframe import timeframe_to_msecs
+from freqtrade.util.datetime_helpers import dt_from_ts, dt_ts
 from freqtrade.util.ft_precise import FtPrecise
 
 
@@ -46,6 +48,7 @@ class Hyperliquid(Exchange):
         # Hyperliquid's orderbook only updates every ~5 seconds
         "ws_enabled": {"ohlcv": True, "orderbook": False},
         "fetch_open_orders_all": True,
+        "api_meter": True,
     }
     _ft_has_futures: FtHas = {
         "stoploss_on_exchange": True,
@@ -374,6 +377,73 @@ class Hyperliquid(Exchange):
         self._log_exchange_response("fetch_order2", order)
 
         return order
+
+    # Rate limits (docs, "Rate limits and user limits"): 1200 IP weight a minute. Info requests
+    # weigh 20, these 2 and userRole 60; candleSnapshot adds weight per 60 items returned and
+    # fundingHistory per 20, estimated here from the time range asked (1 per block assumed: the
+    # docs do not say). An exchange action weighs 1 + floor(n / 40) for n orders and counts n
+    # requests against the address (cancels against their own allowance).
+    _info_weights = {
+        "l2Book": 2,
+        "allMids": 2,
+        "clearinghouseState": 2,
+        "orderStatus": 2,
+        "spotClearinghouseState": 2,
+        "exchangeStatus": 2,
+        "userRole": 60,
+    }
+
+    def _api_ip_limit(self) -> int | None:
+        return 1200
+
+    # Items returned per request at most, and per how many items one more weight is charged
+    _info_item_weights = {"candleSnapshot": (5000, 60), "fundingHistory": (500, 20)}
+
+    def _api_request_cost(self, path: str, params: dict) -> ApiCost | None:
+        if path == "info":
+            kind = str(params.get("type", "info"))
+            weight = self._info_weights.get(kind, 20)
+            if kind in self._info_item_weights:
+                most, per = self._info_item_weights[kind]
+                weight += min(self._info_items(kind, params), most) // per
+            return ApiCost(kind, weight)
+        if path == "exchange":
+            action = params.get("action") or {}
+            kind = str(action.get("type", "exchange"))
+            items = action.get("orders") or action.get("cancels") or action.get("modifies")
+            n = len(items) if isinstance(items, list) else 1
+            weight = 1 + n // 40
+            if kind in ("cancel", "cancelByCloid"):
+                return ApiCost(kind, weight, cancels=n)
+            return ApiCost(kind, weight, requests=max(n, 1))
+        return ApiCost(path, 1)
+
+    @staticmethod
+    def _info_items(kind: str, params: dict) -> int:
+        """Items a candleSnapshot or fundingHistory request returns, from its time range."""
+        req = params.get("req", {}) if kind == "candleSnapshot" else params
+        try:
+            step = timeframe_to_msecs(req["interval"]) if kind == "candleSnapshot" else 3_600_000
+            end = int(req.get("endTime") or dt_ts())
+            return max(0, (end - int(req["startTime"])) // step + 1)
+        except (KeyError, TypeError, ValueError):
+            return 0
+
+    def _dry_run_request_costs(self, call: str, reduce_only: bool) -> list[ApiCost]:
+        if call == "create_order":
+            costs = [ApiCost("order", 1, requests=1)]
+            if not reduce_only and self.trading_mode == TradingMode.FUTURES:
+                # _lev_prep sends updateLeverage before every entry order
+                costs.append(ApiCost("updateLeverage", 1, requests=1))
+            return costs
+        if call == "cancel_order":
+            # The cancel reply has no order data: cancel_order_with_result fetches the order
+            return [ApiCost("cancel", 1, cancels=1), ApiCost("orderStatus", 2)]
+        if call == "fetch_order":
+            return [ApiCost("orderStatus", 2)]
+        if call == "fetch_open_orders":
+            return [ApiCost("frontendOpenOrders", 20)] * len(self._fetch_open_orders_params())
+        return []
 
     def _fetch_open_orders_params(self) -> list[dict]:
         # One call per perp dex: the first one (with spot), then each HIP-3 dex

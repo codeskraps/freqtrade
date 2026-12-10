@@ -312,6 +312,14 @@ class ExchangeConfig(_ConfigModel):
             "Only relevant in live conditions."
         ),
     )
+    api_meter: bool = Field(
+        default=False,
+        description=(
+            "Log the exchange's rate-limit use once a minute: IP weight, address requests "
+            "and cancels. In dry-run, the order calls are counted as they would have been "
+            "sent live. Only for exchanges that support it."
+        ),
+    )
     use_public_trades: bool = Field(
         default=False,
         description=(

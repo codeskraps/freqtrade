@@ -1248,7 +1248,7 @@ A filled order leaves both the set and the open orders, so it does not cause a r
 
 !!! Warning "Exchange limits"
     Each resting order is polled with its own request (unless `exchange.poll_open_orders` is enabled, where the exchange supports it), and reserves margin or balance on the exchange from its placement.
-    Several trades with many resting orders each can hit the exchange's rate limits.
+    Several trades with many resting orders each can hit the exchange's rate limits; `exchange.api_meter` logs the use per minute, also in dry-run.
     Keep the set stable: a stake or amount that changes with each candle (for example one derived from the wallet balance) replaces that order each time.
 
 !!! Note "Backtesting"

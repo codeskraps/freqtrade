@@ -92,6 +92,8 @@ class FtHas(TypedDict, total=False):
     supports_demo_trading: bool
     # fetchOpenOrders without a symbol returns the open orders of all pairs (poll_open_orders)
     fetch_open_orders_all: bool
+    # Rate-limit costs known (Exchange._api_request_cost), for api_meter
+    api_meter: bool
 
 
 class Ticker(TypedDict):

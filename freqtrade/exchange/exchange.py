@@ -61,6 +61,7 @@ from freqtrade.exceptions import (
     RetryableOrderError,
     TemporaryError,
 )
+from freqtrade.exchange.api_meter import ApiCost, ApiMeter
 from freqtrade.exchange.common import (
     API_FETCH_ORDER_RETRY_COUNT,
     retrier,
@@ -181,6 +182,7 @@ class Exchange(LoggingMixin):
         "ws_enabled": {"ohlcv": False, "orderbook": False},
         "has_delisting": False,  # Set to true for exchanges that have delisting pair checks
         "fetch_open_orders_all": False,  # fetchOpenOrders without a symbol: all pairs
+        "api_meter": False,  # rate-limit costs known (_api_request_cost), for api_meter
     }
     _ft_has: FtHas = {}
     _ft_has_futures: FtHas = {}
@@ -302,6 +304,7 @@ class Exchange(LoggingMixin):
             exchange_conf.get("ccxt_async_config", {}), ccxt_async_config
         )
         self._api_async = self._init_ccxt(exchange_conf, False, ccxt_async_config)
+        self._api_meter = self._init_api_meter(exchange_conf)
         # User preference (config), merged per-stream with the exchange's tested capability.
         enable_ws_user_config = resolve_ws_enabled(exchange_conf.get("enable_ws", True))
         self._has_watch_ohlcv = (
@@ -408,6 +411,7 @@ class Exchange(LoggingMixin):
         self.validate_orderflow(config["exchange"])
         self.validate_demo_trading(config["exchange"])
         self.validate_poll_open_orders(config["exchange"])
+        self.validate_api_meter(config["exchange"])
         self.validate_freqai(config)
 
         self._set_startup_candle_count(config)
@@ -931,6 +935,41 @@ class Exchange(LoggingMixin):
             self.get_option("fetch_open_orders_all") and self.exchange_has("fetchOpenOrders")
         ):
             raise ConfigurationError(f"poll_open_orders is not supported for {self.name}.")
+
+    def validate_api_meter(self, exchange_conf: dict) -> None:
+        """api_meter needs the exchange's rate-limit costs."""
+        if exchange_conf.get("api_meter", False) and not self.get_option("api_meter"):
+            raise ConfigurationError(f"api_meter is not supported for {self.name}.")
+
+    def _init_api_meter(self, exchange_conf: dict) -> ApiMeter | None:
+        """With api_meter on, count the requests of both ccxt instances."""
+        if not exchange_conf.get("api_meter", False) or not self.get_option("api_meter"):
+            return None
+        meter = ApiMeter(self.name, self._api_ip_limit())
+        meter.wrap_sign(self._api, self._api_request_cost)
+        meter.wrap_sign(self._api_async, self._api_request_cost)
+        logger.info(f"API meter on: logging the {self.name} API use once a minute.")
+        return meter
+
+    def _api_ip_limit(self) -> int | None:
+        """The IP weight allowed per minute, for the meter's log."""
+        return None
+
+    def _api_request_cost(self, path: str, params: dict) -> ApiCost | None:
+        """The rate-limit cost of a ccxt request (path and params as ccxt signs them)."""
+        return None
+
+    def _dry_run_request_costs(self, call: str, reduce_only: bool) -> list[ApiCost]:
+        """
+        The requests a dry-run call would have sent live.
+        :param call: "create_order", "cancel_order", "fetch_order" or "fetch_open_orders"
+        """
+        return []
+
+    def _meter_dry_run(self, call: str, reduce_only: bool = False) -> None:
+        if self._api_meter:
+            for cost in self._dry_run_request_costs(call, reduce_only):
+                self._api_meter.add(cost)
 
     def validate_required_startup_candles(self, startup_candles: int, timeframe: str) -> int:
         """
@@ -1540,6 +1579,7 @@ class Exchange(LoggingMixin):
         initial_order: bool = True,
     ) -> CcxtOrder:
         if self._config["dry_run"]:
+            self._meter_dry_run("create_order", reduceOnly)
             dry_order = self.create_dry_run_order(
                 pair, ordertype, side, amount, self.price_to_precision(pair, rate), leverage
             )
@@ -1691,6 +1731,7 @@ class Exchange(LoggingMixin):
             limit_rate = self.price_to_precision(pair, limit_rate, rounding_mode=round_mode)
 
         if self._config["dry_run"]:
+            self._meter_dry_run("create_order", True)
             dry_order = self.create_dry_run_order(
                 pair,
                 ordertype,
@@ -1792,6 +1833,7 @@ class Exchange(LoggingMixin):
     @retrier(retries=API_FETCH_ORDER_RETRY_COUNT)
     def fetch_order(self, order_id: str, pair: str, params: dict | None = None) -> CcxtOrder:
         if self._config["dry_run"]:
+            self._meter_dry_run("fetch_order")
             return self.fetch_dry_run_order(order_id)
         if params is None:
             params = {}
@@ -1869,6 +1911,7 @@ class Exchange(LoggingMixin):
     @retrier
     def cancel_order(self, order_id: str, pair: str, params: dict | None = None) -> dict[str, Any]:
         if self._config["dry_run"]:
+            self._meter_dry_run("cancel_order")
             try:
                 order = self.fetch_dry_run_order(order_id)
 
@@ -2092,6 +2135,7 @@ class Exchange(LoggingMixin):
         In dry-run, the open dry-run orders, each checked for a fill as fetch_order does.
         """
         if self._config["dry_run"]:
+            self._meter_dry_run("fetch_open_orders")
             open_ids = [i for i, o in self._dry_run_open_orders.items() if o["status"] == "open"]
             dry_orders = [self.fetch_dry_run_order(order_id) for order_id in open_ids]
             return {o["id"]: o for o in dry_orders if o["status"] == "open"}
