@@ -12,7 +12,8 @@ Status (2026-12-09): items 1, 2, 3a, 3b, can-short, backtest speed, isolated mar
 Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv,
 test runner, image build and the sats test-bed procedure are in `CLAUDE.md` and `fork/`. The **sats dry run runs the
 fork image** (deploys in `bots:docs/SATS_SERVER.md`); the live bot stays on stock Freqtrade. Left: 4 (the hedge), and
-before 5b goes live, 5c (2026-12-10): Hyperliquid's rate limits and margin with many resting orders.
+before 5b goes live, 5c (2026-12-10): Hyperliquid's rate limits and margin with many resting orders (A done; B, C, D
+left).
 
 ## Summary
 
@@ -298,7 +299,8 @@ Design (agreed 2026-12-09), "all or nothing" per side:
   without it only the first order is used.
 - **Reconcile**, per trade and per side: desired orders vs open orders by price and amount after exchange precision
   (a partly filled order by its original amount). Equal: nothing. Different: cancel all of that side
-  (`replacing=True`, so an unfilled trade is not deleted) and place the set. When: on trade creation, on each new
+  (`replacing=True`, so an unfilled trade is not deleted) and place the set (since 5c A: only the orders that
+  differ). When: on trade creation, on each new
   candle, and right after any fill of the trade. Each order still goes through the stake limits, the free wallet and
   price precision; one that fails is left out with a log line. A fill or rejection mid-way is fixed by the next
   reconcile. If none of an unfilled trade's orders could be placed, the trade is deleted (`replace_order_failed`).
@@ -368,13 +370,18 @@ What 5b costs (sats-like setup: 20 pairs, a ladder of 10 entries and a take-prof
 
 Plan:
 
-- **A. Diff reconcile** (fixups of the two 5b commits, no setting: resting sets are opt-in by callback). Per side,
-  match open and desired orders by key (price and amount after precision, a partly filled order by its requested
-  amount, as `RestingOrderTracker.same`), cancel only the open orders not desired, place only the desired orders not
-  open. Cancels first (they free margin), then placements nearest to the price first (when margin runs out, the
-  far ones are left out, into the tracker's rejected list as now). An unfilled trade is still deleted when none of
-  its orders rest. One changed level is then one cancel and one placement; a fill shifts the set without touching
-  the rest.
+- **A. Diff reconcile: done** (2026-12-10, a fixup of the exit commit `strategy: resting exit order sets`, which
+  holds the shared mechanism; no setting: resting sets are opt-in by callback). `RestingOrderTracker.diff` (was
+  `same`) matches open and desired orders per side by key (price and amount after precision, an order by what it
+  was requested as) and returns the open orders to cancel and the desired orders to place, or None when nothing is
+  to do (the missing ones are the ones refused last time). Live and backtest cancel only those, then place only the
+  missing ones; entries closest to the price first (`nearest_entries_first`: when the balance runs out, the far
+  ones are left out). Kept orders keep their tag and order date. If a cancel is refused or anything of the trade
+  filled while cancelling (`FreqtradeBot._cancelled`, `filled_amount`), nothing is placed and the trade stays due
+  for the next loop (before, a cancel that filled part of an order placed the set computed before the fill). Exits
+  run `split_refused_exits` on the whole set and place only its missing orders. Tests: the
+  `test_changed_set_replaces_only_the_difference` / `..._the_changed_take_profits` tests (live and backtest),
+  `test_fill_while_cancelling_retries_next_loop`. Docs: `strategy-callbacks.md` (resting entry and exit orders).
 - **B. One open-orders poll a loop** (new commit, a setting with default per-order polling, as stock; name to
   decide, e.g. `exchange.poll_open_orders`). Once per loop, `fetch_open_orders()` per perp dex (main dex plus
   `_get_configured_hip3_dexes`), weight 20 each. An order in the snapshot with the filled amount the bot already
