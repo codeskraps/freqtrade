@@ -12,7 +12,7 @@ Status (2026-12-09): items 1, 2, 3a, 3b, can-short, backtest speed, isolated mar
 Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv,
 test runner, image build and the sats test-bed procedure are in `CLAUDE.md` and `fork/`. The **sats dry run runs the
 fork image** (deploys in `bots:docs/SATS_SERVER.md`); the live bot stays on stock Freqtrade. Left: 4 (the hedge), and
-before 5b goes live, the Hyperliquid order-polling load (5b, "Not in these commits").
+before 5b goes live, 5c (2026-12-10): Hyperliquid's rate limits and margin with many resting orders.
 
 ## Summary
 
@@ -24,6 +24,7 @@ before 5b goes live, the Hyperliquid order-polling load (5b, "Not in these commi
 | 4 | Hedge book: HYPE spot long + HYPE perp short, kept outside Freqtrade's trades | Fork + strategy | 1 to 1.5 weeks |
 | 5 | Backtest: several ladder adds per candle | Fork | Small, done |
 | 5 | Resting limit-order sets (entries, take-profits) | Fork | Large, done |
+| 5 | Resting order sets: diff reconcile, one open-orders poll, API meter, margin window | Fork + strategy | Medium, planned |
 | - | Shorts follow `can_short` in the API and force entries | Fork | Small, done |
 | - | Backtest speed: closed-trade profit as a running total | Fork | Small, done |
 | - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
@@ -315,7 +316,7 @@ Design (agreed 2026-12-09), "all or nothing" per side:
   same mechanism. Each with docs (`strategy-callbacks.md`, `backtesting.md`) and tests with the callback absent and
   present.
 - **Not in these commits**: Hyperliquid load (one `fetch_order` per open order per loop, 6 ladders x 9 adds = 54
-  calls; batch `fetch_open_orders` is a follow-up before live use), FreqUI and FreqDroid display of several open
+  calls; planned in 5c with the diff reconcile and margin), FreqUI and FreqDroid display of several open
   orders (check only that `/status` and Telegram do not break), LadderFlip.
 - Resting orders reserve margin on the exchange from placement, not from fill.
 
@@ -325,6 +326,76 @@ before a pull request.
 
 Cheaper for the backtest gap alone was `--timeframe-detail 1m` (adds every minute, at a large memory cost: a full
 2020-2026 run already peaks around 7 GB); 5a replaces it.
+
+### 5c. Resting order sets on Hyperliquid: API load and margin (planned)
+
+Planned 2026-12-10, before any strategy uses 5b live. 5b as built is too costly for many pairs with many resting
+orders: one changed order replaces the whole side, and every open order is polled on its own each loop.
+
+Hyperliquid's limits (docs, "Rate limits and user limits", read 2026-12-10):
+
+- **Per IP**: 1200 weight a minute. An exchange action (place, cancel, modify) weighs `1 + floor(n / 40)` for n
+  orders in it; `orderStatus` (ccxt `fetch_order`) 2; `openOrders` / `frontendOpenOrders` 20 (per perp dex: HIP-3
+  dexes are separate calls, `dex` param); `clearinghouseState`, `l2Book`, `allMids` 2.
+- **Per address**: 10,000 requests to start, plus 1 per USDC traded since the account was created. A batch of n orders
+  counts as **n**: batching saves nothing here. Cancels have their own allowance, `min(limit + 100000, limit * 2)`.
+  Over the limit: 1 request every 10 s. More can be bought with `reserveRequestWeight`, 0.0005 USDC a request
+  (100,000 for $50). Info requests do not count. Check an address with
+  `{"type": "userRateLimit", "user": <address>}` on `/info` (`cumVlm`, `nRequestsUsed`, `nRequestsCap`).
+- **Open orders**: 1000 per account (+1 per 5M USDC volume, at most 5000); above 1000, reduce-only and trigger
+  orders are refused.
+- ccxt 4.5 has `create_orders` (several pairs in one action), `cancel_orders` (one pair),
+  `cancel_orders_for_symbols` (several pairs), `edit_orders` (`batchModify`) and `fetch_open_orders` for Hyperliquid.
+  Not in the docs: whether a modify keeps the oid and the queue place, and a maximum batch size. Nothing below
+  depends on either.
+
+What 5b costs (sats-like setup: 20 pairs, a ladder of 10 entries and a take-profit):
+
+- **All or nothing** (`_reconcile_resting_entries` / `_reconcile_resting_exits`): any difference cancels the whole
+  side. Each open order takes a `fetch_order`, a cancel and a second `fetch_order` (Hyperliquid's cancel reply has no
+  fill, so `cancel_order_with_result` fetches again), then every desired order is placed: about 30 calls in a row
+  and 10 placements off the address budget, for one changed level. It happens on any added, dropped or moved
+  level; on every take-profit after every entry fill (its amount follows the position); and on every level of every
+  ladder whenever stakes follow the wallet (DYNAMIC_SLOTS: budget = (capital + closed profit) / slots), that is
+  after each closed trade.
+- **Polling** (`manage_open_orders`): one `fetch_order` (weight 2) per open order per loop. 110 open orders is 220
+  weight a loop, 2640 a minute at `process_throttle_secs` 5, twice the IP limit; ccxt's rate limiter then stretches
+  every loop and the candle and balance calls wait behind it.
+- **Margin**: resting entries hold margin from placement (seen on the live bot: the free balance drops). Full ladders on 20
+  pairs at a $1,000 budget need about $20k on a $10k wallet.
+- **Dry runs hide all of it**: dry-run orders are local (`fetch_dry_run_order`), with no exchange calls, so sats
+  shows neither the load nor the margin; the live bot would be the first to.
+
+Plan:
+
+- **A. Diff reconcile** (fixups of the two 5b commits, no setting: resting sets are opt-in by callback). Per side,
+  match open and desired orders by key (price and amount after precision, a partly filled order by its requested
+  amount, as `RestingOrderTracker.same`), cancel only the open orders not desired, place only the desired orders not
+  open. Cancels first (they free margin), then placements nearest to the price first (when margin runs out, the
+  far ones are left out, into the tracker's rejected list as now). An unfilled trade is still deleted when none of
+  its orders rest. One changed level is then one cancel and one placement; a fill shifts the set without touching
+  the rest.
+- **B. One open-orders poll a loop** (new commit, a setting with default per-order polling, as stock; name to
+  decide, e.g. `exchange.poll_open_orders`). Once per loop, `fetch_open_orders()` per perp dex (main dex plus
+  `_get_configured_hip3_dexes`), weight 20 each. An order in the snapshot with the filled amount the bot already
+  has is left as is (timeouts still checked against the snapshot's order); an order missing from it, or with a new
+  fill, gets the stock `fetch_order`. An order placed after the snapshot is missing, so it gets the fetch: no order
+  is lost, a change is seen at most one loop later. The reconcile uses the snapshot instead of its `fetch_order`
+  before each cancel. 110 orders: from 220 weight a loop to about 20 plus 2 per changed order. Upstream candidate
+  (any exchange with a cheap all-orders call), behind an `_ft_has` flag.
+- **C. API meter for dry runs** (new commit, a setting, off by default). Count, per minute, the IP weight and the
+  address requests the loop would have used live (fetches, placements, cancels, with Hyperliquid's weights) and
+  log them, so sats measures the budget before the live bot.
+- **D. Margin window** (LadderFlip, bots repo, not the fork): rest only the next 2-3 levels (or the levels within a
+  distance of the price), with each level's price and size fixed at the ladder's first fill (`custom_data`), not
+  derived from the wallet. With A each fill places one new order; margin per ladder is the window, not the ladder.
+- **Later, only if C shows a need: true batching.** One `create_orders` and one `cancel_orders_for_symbols` a loop
+  for all pairs. Saves IP weight and round trips in bursts (startup, a new ladder, a pause cancelling everything),
+  not address budget. Needs `execute_entry` / `execute_trade_exit` split into prepare, send and apply: large
+  upstream functions, a rebase cost every month.
+
+Order: A, B, C in the fork (tests with the setting on and off, `fork/test.sh --docker`), then D in the strategy and
+a sats run with C on, then the address budget of the live bot checked against the meter's numbers before live.
 
 ## Shorts follow can_short
 
