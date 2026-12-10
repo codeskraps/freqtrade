@@ -12,8 +12,8 @@ Status (2026-12-09): items 1, 2, 3a, 3b, can-short, backtest speed, isolated mar
 Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv,
 test runner, image build and the sats test-bed procedure are in `CLAUDE.md` and `fork/`. The **sats dry run runs the
 fork image** (deploys in `bots:docs/SATS_SERVER.md`); the live bot stays on stock Freqtrade. Left: 4 (the hedge), and
-before 5b goes live, 5c (2026-12-10): Hyperliquid's rate limits and margin with many resting orders (A and B done;
-C, D left).
+before 5b goes live, 5c (2026-12-10): Hyperliquid's rate limits and margin with many resting orders (A, B and
+C done; D left).
 
 ## Summary
 
@@ -25,7 +25,7 @@ C, D left).
 | 4 | Hedge book: HYPE spot long + HYPE perp short, kept outside Freqtrade's trades | Fork + strategy | 1 to 1.5 weeks |
 | 5 | Backtest: several ladder adds per candle | Fork | Small, done |
 | 5 | Resting limit-order sets (entries, take-profits) | Fork | Large, done |
-| 5 | Resting order sets: diff reconcile, one open-orders poll, API meter, margin window | Fork + strategy | Medium, planned |
+| 5 | Resting order sets: diff reconcile, one open-orders poll, API meter, margin window | Fork + strategy | Medium, fork part done |
 | - | Shorts follow `can_short` in the API and force entries | Fork | Small, done |
 | - | Backtest speed: closed-trade profit as a running total | Fork | Small, done |
 | - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
@@ -329,7 +329,7 @@ before a pull request.
 Cheaper for the backtest gap alone was `--timeframe-detail 1m` (adds every minute, at a large memory cost: a full
 2020-2026 run already peaks around 7 GB); 5a replaces it.
 
-### 5c. Resting order sets on Hyperliquid: API load and margin (planned)
+### 5c. Resting order sets on Hyperliquid: API load and margin (fork part done)
 
 Planned 2026-12-10, before any strategy uses 5b live. 5b as built is too costly for many pairs with many resting
 orders: one changed order replaces the whole side, and every open order is polled on its own each loop.
@@ -397,9 +397,21 @@ Plan:
   `tests/freqtradebot/test_poll_open_orders.py` (setting on and off). Docs: `configuration.md` (exchange table),
   `strategy-callbacks.md` (exchange limits note). 110 open orders: from 220 weight a loop to 20 plus 2 per changed
   order. Not on sats yet (no strategy there rests many orders).
-- **C. API meter for dry runs** (new commit, a setting, off by default). Count, per minute, the IP weight and the
-  address requests the loop would have used live (fetches, placements, cancels, with Hyperliquid's weights) and
-  log them, so sats measures the budget before the live bot.
+- **C. API meter: done** (2026-12-11, commit `exchange: log the API rate-limit use per minute
+  (api_meter)`). Setting `exchange.api_meter` (default false). On, `freqtrade/exchange/api_meter.py`'s `ApiMeter`
+  wraps `sign()` of both ccxt instances (ccxt signs each request it sends, retries included, sync and async) and
+  prices each request with `Exchange._api_request_cost(path, params)`; in dry-run, the order calls that stay local
+  (`create_order`, `create_stoploss`, `fetch_order`, `cancel_order`, `fetch_open_orders_all`) are priced by
+  `_dry_run_request_costs`. Once a minute it logs `API meter Hyperliquid HH:MM UTC: IP weight W of 1200, address
+  requests R, cancels C (since start: ...). Weight by request: ...`. Hyperliquid's costs: info 20, the light ones 2
+  (`l2Book`, `allMids`, `clearinghouseState`, `orderStatus`, `spotClearinghouseState`, `exchangeStatus`), `userRole`
+  60; an action `1 + n // 40` weight and n address requests (cancels on their own count); dry-run entries also
+  count the `updateLeverage` that `_lev_prep` sends live before every entry order (so each live entry order is 2
+  address requests), and a dry cancel the `orderStatus` that follows a live Hyperliquid cancel. Not counted: the
+  websocket, and the extra weight per 60 candles or history items returned (`candleSnapshot` counts its base 20).
+  Exchanges opt in with `_ft_has["api_meter"]` (only Hyperliquid); refused elsewhere at startup
+  (`validate_api_meter`). Upstream hooks: one line in `__init__`, one per dry-run branch. Tests:
+  `tests/exchange/test_api_meter.py`. Docs: `configuration.md` (exchange table), `strategy-callbacks.md`.
 - **D. Margin window** (LadderFlip, bots repo, not the fork): rest only the next 2-3 levels (or the levels within a
   distance of the price), with each level's price and size fixed at the ladder's first fill (`custom_data`), not
   derived from the wallet. With A each fill places one new order; margin per ladder is the window, not the ladder.
