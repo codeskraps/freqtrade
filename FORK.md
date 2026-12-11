@@ -14,7 +14,7 @@ test runner, image build and the sats test-bed procedure are in `CLAUDE.md` and 
 fork image** (deploys in `bots:docs/SATS_SERVER.md`), and the live bot too since 2026-12-10
 (the live bot's server doc). Left: 4 (the hedge), and
 before 5b goes live, 5c (2026-12-10): Hyperliquid's rate limits and margin with many resting orders (A, B and
-C done; D left).
+C done; D already covered by the strategy's 5% window).
 
 ## Summary
 
@@ -413,9 +413,19 @@ Plan:
   Exchanges opt in with `_ft_has["api_meter"]` (only Hyperliquid); refused elsewhere at startup
   (`validate_api_meter`). Upstream hooks: one line in `__init__`, one per dry-run branch. Tests:
   `tests/exchange/test_api_meter.py`. Docs: `configuration.md` (exchange table), `strategy-callbacks.md`.
-- **D. Margin window** (LadderFlip, bots repo, not the fork): rest only the next 2-3 levels (or the levels within a
-  distance of the price), with each level's price and size fixed at the ladder's first fill (`custom_data`), not
-  derived from the wallet. With A each fill places one new order; margin per ladder is the window, not the ladder.
+- **D. Margin window: already in the strategy, no new code** (checked 2026-12-11). LadderFlip5kD2 (and B30, its
+  subclass) rests only the ladder orders within `REST_WINDOW` (5%) below the current price (since 2026-12-09), sizes
+  the adds from the first fill's actual value (`_first_value`, not the wallet) at the levels stored at the first fill
+  (`custom_data["levels"]`), and keeps a waiting first entry's set where it rests until the band moves
+  `REPRICE_MIN` (0.2%; `_rest_lay`, 2026-12-10). The "$20k on a $10k wallet" above assumed whole ladders resting, which
+  never happens. Measured 2026-12-11 08:20 UTC: sats (20 pairs, 1x, $10k) 1-5 resting orders a ladder, $2,562 of
+  entry margin resting (about $950 of it the waiting ladders' first entries and adds) plus $943 in positions, about
+  35% of the wallet; the live bot a similar share. Freqtrade's balance `total`
+  leaves out the margin held by resting orders, which is why
+  `available_capital` is set on both. In a broad crash the filled ladders reach the wallet first and their deepest
+  adds are refused (accepted 2026-12-02); the tracker keeps a refused order from being retried each loop. Found on
+  the way: the fork logs a trade whose resting set the strategy emptied before any fill ("1 open, 0 wanted") as a
+  WARNING "Could not place the resting entry orders ..., removing it"; nothing failed there (sats: STRK, ZEC, XYZ).
 - **Later, only if C shows a need: true batching.** One `create_orders` and one `cancel_orders_for_symbols` a loop
   for all pairs. Saves IP weight and round trips in bursts (startup, a new ladder, a pause cancelling everything),
   not address budget. Needs `execute_entry` / `execute_trade_exit` split into prepare, send and apply: large
