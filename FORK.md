@@ -425,8 +425,8 @@ Deployed 2026-12-10/11 (fork `b28cf8230`, A, B and C, with `poll_open_orders` an
 23:24 UTC, the live bot 07:58 UTC. Sats over 8.5 hours: IP weight 327 a minute on average after startup, at most 1000;
 about 2,800 address requests and 1,200 cancels a day (20 pairs, LadderFlip5kB30); its `l2Book` weight is mostly the
 dry-run fill check. The live bot after the switch: 210-230 weight a minute (no `orderStatus` polling), 429s only at startup
-(20-30 every 10 minutes before), heartbeats 65-75 s apart (88-96 before). Still open: the address budget of the live bot
-(`userRateLimit` on `/info`) against these rates, before D widens the ladders.
+(20-30 every 10 minutes before), heartbeats 65-75 s apart (88-96 before). The live bot's address budget
+(`userRateLimit`, checked 2026-12-11) is not a constraint at these rates.
 
 Order: A, B, C in the fork (tests with the setting on and off, `fork/test.sh --docker`), then D in the strategy and
 a sats run with C on, then the address budget of the live bot checked against the meter's numbers before live.
