@@ -11,7 +11,8 @@ that repo.
 Status (2026-12-09): items 1, 2, 3a, 3b, can-short, backtest speed, isolated margin, 5a and 5b done.
 Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv,
 test runner, image build and the sats test-bed procedure are in `CLAUDE.md` and `fork/`. The **sats dry run runs the
-fork image** (deploys in `bots:docs/SATS_SERVER.md`); the live bot stays on stock Freqtrade. Left: 4 (the hedge), and
+fork image** (deploys in `bots:docs/SATS_SERVER.md`), and the live bot too since 2026-12-10
+(the live bot's server doc). Left: 4 (the hedge), and
 before 5b goes live, 5c (2026-12-10): Hyperliquid's rate limits and margin with many resting orders (A, B and
 C done; D left).
 
@@ -419,6 +420,13 @@ Plan:
   for all pairs. Saves IP weight and round trips in bursts (startup, a new ladder, a pause cancelling everything),
   not address budget. Needs `execute_entry` / `execute_trade_exit` split into prepare, send and apply: large
   upstream functions, a rebase cost every month.
+
+Deployed 2026-12-10/11 (fork `b28cf8230`, A, B and C, with `poll_open_orders` and `api_meter` on): sats dry run
+23:24 UTC, the live bot 07:58 UTC. Sats over 8.5 hours: IP weight 327 a minute on average after startup, at most 1000;
+about 2,800 address requests and 1,200 cancels a day (20 pairs, LadderFlip5kB30); its `l2Book` weight is mostly the
+dry-run fill check. The live bot after the switch: 210-230 weight a minute (no `orderStatus` polling), 429s only at startup
+(20-30 every 10 minutes before), heartbeats 65-75 s apart (88-96 before). Still open: the address budget of the live bot
+(`userRateLimit` on `/info`) against these rates, before D widens the ladders.
 
 Order: A, B, C in the fork (tests with the setting on and off, `fork/test.sh --docker`), then D in the strategy and
 a sats run with C on, then the address budget of the live bot checked against the meter's numbers before live.
