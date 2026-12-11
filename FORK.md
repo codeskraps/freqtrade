@@ -26,7 +26,7 @@ C done; D already covered by the strategy's 5% window).
 | 4 | Hedge book: HYPE spot long + HYPE perp short, kept outside Freqtrade's trades | Fork + strategy | 1 to 1.5 weeks |
 | 5 | Backtest: several ladder adds per candle | Fork | Small, done |
 | 5 | Resting limit-order sets (entries, take-profits) | Fork | Large, done |
-| 5 | Resting order sets: diff reconcile, one open-orders poll, API meter, margin window | Fork + strategy | Medium, fork part done |
+| 5 | Resting order sets: diff reconcile, one open-orders poll, API meter, margin window, small candle refresh | Fork + strategy | Medium, fork part done |
 | - | Shorts follow `can_short` in the API and force entries | Fork | Small, done |
 | - | Backtest speed: closed-trade profit as a running total | Fork | Small, done |
 | - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
@@ -409,7 +409,9 @@ Plan:
   60; an action `1 + n // 40` weight and n address requests (cancels on their own count); dry-run entries also
   count the `updateLeverage` that `_lev_prep` sends live before every entry order (so each live entry order is 2
   address requests), and a dry cancel the `orderStatus` that follows a live Hyperliquid cancel. Not counted: the
-  websocket, and the extra weight per 60 candles or history items returned (`candleSnapshot` counts its base 20).
+  websocket. The extra weight of `candleSnapshot` (per 60 candles, at most 5,000) and `fundingHistory` (per 20
+  rates, at most 500) is estimated from the time range asked, one more weight per block (the docs do not say how
+  much; added 2026-12-11 after E).
   Exchanges opt in with `_ft_has["api_meter"]` (only Hyperliquid); refused elsewhere at startup
   (`validate_api_meter`). Upstream hooks: one line in `__init__`, one per dry-run branch. Tests:
   `tests/exchange/test_api_meter.py`. Docs: `configuration.md` (exchange table), `strategy-callbacks.md`.
@@ -428,6 +430,20 @@ Plan:
   WARNING "Could not place the resting entry orders ..., removing it"; nothing failed there (sats: STRK, ZEC, XYZ).
   Fixed (2026-12-11, in the resting exit orders commit): an emptied set before any fill drops the trade like a
   cancelled entry ("Buy order fully cancelled. Removing Trade"); the warning stays for orders that could not be placed.
+- **E. Small candle refresh: done** (2026-12-11, commit `exchange: refresh cached candles with the missing ones
+  only (ohlcv_partial_refresh)`). Found with C: on each new candle Freqtrade refreshes a cached pair with one call
+  asking for the exchange's full candle limit, 5,000 on Hyperliquid (2,280 for 1d, the whole history), and
+  `candleSnapshot` costs 20 + 1 per 60 candles returned, about 103. The live bot's ~25 pairs at each 5-minute boundary came
+  to ~2,600 weight in that minute against 1,200: 246 of 339 429 lines (09:00-12:59 UTC) fell in that minute. Setting
+  `exchange.ohlcv_partial_refresh` (default false). On, `_build_coroutine` passes a `limit` of the candles since
+  the last cached one plus the forming one plus 1 (`_partial_refresh_limit`, capped at the candle limit) to
+  `_async_get_candle_history` (new `limit` argument) when the cache can be used; `_process_ohlcv_df` merges them as
+  before, so the dataframes are the full refresh's (tested candle by candle). On Hyperliquid a refresh returns
+  about 5 candles (weight 20). Unchanged: the first download, the eviction after a gap longer than the limit,
+  `cache=False` calls (pairlists), the `since_ms` calls (funding fees). Needs an exchange that answers a `limit`
+  without `since` with the newest candles. Upstream hooks: a few lines in `__init__`, `_build_coroutine` and
+  `_async_get_candle_history`. Tests: `tests/exchange/test_ohlcv_partial_refresh.py`. Docs: `configuration.md`.
+  Upstream candidate (stock Freqtrade on Hyperliquid has the same bursts).
 - **Later, only if C shows a need: true batching.** One `create_orders` and one `cancel_orders_for_symbols` a loop
   for all pairs. Saves IP weight and round trips in bursts (startup, a new ladder, a pause cancelling everything),
   not address budget. Needs `execute_entry` / `execute_trade_exit` split into prepare, send and apply: large
