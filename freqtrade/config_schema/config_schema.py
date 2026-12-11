@@ -320,6 +320,14 @@ class ExchangeConfig(_ConfigModel):
             "sent live. Only for exchanges that support it."
         ),
     )
+    ohlcv_partial_refresh: bool = Field(
+        default=False,
+        description=(
+            "Update cached candles with the candles missing since the last refresh instead "
+            "of the exchange's full candle limit. Saves rate-limit weight on exchanges that"
+            " charge per candle returned (Hyperliquid)."
+        ),
+    )
     use_public_trades: bool = Field(
         default=False,
         description=(

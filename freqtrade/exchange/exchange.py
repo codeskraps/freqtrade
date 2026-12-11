@@ -4,6 +4,7 @@
 import asyncio
 import inspect
 import logging
+import math
 import signal
 from collections.abc import Coroutine, Generator
 from copy import deepcopy
@@ -281,6 +282,8 @@ class Exchange(LoggingMixin):
         self._ohlcv_partial_candle = self._ft_has["ohlcv_partial_candle"]
         self._ohlcv_late_candle_grace_ms = self._ft_has["ohlcv_late_candle_grace_secs"] * 1000
         self._ohlcv_max_poll_interval_ms = self._ft_has["ohlcv_max_poll_interval_secs"] * 1000
+        # Refresh a cached pair with the missing candles only, not the full candle limit
+        self._ohlcv_partial_refresh = exchange_conf.get("ohlcv_partial_refresh", False)
 
         # Initialize ccxt objects
         ccxt_config = self._ccxt_config
@@ -2948,6 +2951,7 @@ class Exchange(LoggingMixin):
         cache: bool,
     ) -> Coroutine[Any, Any, OHLCVResponse]:
         not_all_data = cache and self.required_candle_call_count > 1
+        refresh_limit = None
         if cache and self._can_use_websocket(self._exchange_ws, pair, timeframe, candle_type):
             # Subscribe to websocket
             self._exchange_ws.schedule_ohlcv(pair, timeframe, candle_type)
@@ -2964,6 +2968,8 @@ class Exchange(LoggingMixin):
             if min_ts < self._pairs_last_refresh_time.get((pair, timeframe, candle_type), 0):
                 # Cache can be used - do one-off call.
                 not_all_data = False
+                if self._ohlcv_partial_refresh:
+                    refresh_limit = self._partial_refresh_limit(pair, timeframe, candle_type)
             else:
                 # Time jump detected, evict cache
                 logger.info(
@@ -2987,8 +2993,18 @@ class Exchange(LoggingMixin):
         else:
             # One call ... "regular" refresh
             return self._async_get_candle_history(
-                pair, timeframe, since_ms=since_ms, candle_type=candle_type
+                pair, timeframe, since_ms=since_ms, candle_type=candle_type, limit=refresh_limit
             )
+
+    def _partial_refresh_limit(self, pair: str, timeframe: str, candle_type: CandleType) -> int:
+        """
+        Candles to request to update a cached pair (ohlcv_partial_refresh): those since the last
+        cached candle, which is fetched again, and the forming one, plus one as a margin.
+        The cache merges them, so the pair's dataframe is the one a full refresh would give.
+        """
+        last = self._pairs_last_refresh_time[(pair, timeframe, candle_type)]
+        candles = math.ceil((dt_ts() - last) / timeframe_to_msecs(timeframe)) + 1
+        return min(candles, self.ohlcv_candle_limit(timeframe, candle_type))
 
     def _build_ohlcv_dl_jobs(
         self, pair_list: ListPairsWithTimeframes, since_ms: int | None, cache: bool
@@ -3287,10 +3303,12 @@ class Exchange(LoggingMixin):
         timeframe: str,
         candle_type: CandleType,
         since_ms: int | None = None,
+        limit: int | None = None,
     ) -> OHLCVResponse:
         """
         Asynchronously get candle history data using fetch_ohlcv
         :param candle_type: Candle type to use (spot, futures, funding_rate, ...)
+        :param limit: candles to request; defaults to the exchange's candle limit
         returns tuple: (pair, timeframe, ohlcv_list)
         """
         try:
@@ -3305,7 +3323,7 @@ class Exchange(LoggingMixin):
                 s,
             )
             params = deepcopy(self._ft_has.get("ohlcv_params", {}))
-            candle_limit = self.ohlcv_candle_limit(
+            candle_limit = limit or self.ohlcv_candle_limit(
                 timeframe, candle_type=candle_type, since_ms=since_ms
             )
 
