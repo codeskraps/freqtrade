@@ -426,6 +426,8 @@ Plan:
   adds are refused (accepted 2026-12-02); the tracker keeps a refused order from being retried each loop. Found on
   the way: the fork logs a trade whose resting set the strategy emptied before any fill ("1 open, 0 wanted") as a
   WARNING "Could not place the resting entry orders ..., removing it"; nothing failed there (sats: STRK, ZEC, XYZ).
+  Fixed (2026-12-11, in the resting exit orders commit): an emptied set before any fill drops the trade like a
+  cancelled entry ("Buy order fully cancelled. Removing Trade"); the warning stays for orders that could not be placed.
 - **Later, only if C shows a need: true batching.** One `create_orders` and one `cancel_orders_for_symbols` a loop
   for all pairs. Saves IP weight and round trips in bursts (startup, a new ladder, a pause cancelling everything),
   not address budget. Needs `execute_entry` / `execute_trade_exit` split into prepare, send and apply: large
@@ -437,6 +439,12 @@ about 2,800 address requests and 1,200 cancels a day (20 pairs, LadderFlip5kB30)
 dry-run fill check. The live bot after the switch: 210-230 weight a minute (no `orderStatus` polling), 429s only at startup
 (20-30 every 10 minutes before), heartbeats 65-75 s apart (88-96 before). The live bot's address budget
 (`userRateLimit`, checked 2026-12-11) is not a constraint at these rates.
+
+Fork `6a5f4a3b4` (that fix) on sats 2026-12-11 11:50 UTC and the live bot 12:10 UTC, with the strategy's keep margin
+(`KEEP_WINDOW` 8%: a resting entry order is kept until the price is 8% above it, new ones are placed within 5%;
+backtests in `bots:docs/research/RESULTS.md`, "Keep margin"). The live bot's 429s come in bursts at the 5-minute candle
+refresh (45-106 an hour on 2026-12-11, growing with the open trades) while the meter shows 230-280 weight a minute:
+the meter does not add candleSnapshot's extra weight per 60 candles returned, so it reads low for candles.
 
 Order: A, B, C in the fork (tests with the setting on and off, `fork/test.sh --docker`), then D in the strategy and
 a sats run with C on, then the address budget of the live bot checked against the meter's numbers before live.
