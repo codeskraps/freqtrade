@@ -444,6 +444,9 @@ Plan:
   without `since` with the newest candles. Upstream hooks: a few lines in `__init__`, `_build_coroutine` and
   `_async_get_candle_history`. Tests: `tests/exchange/test_ohlcv_partial_refresh.py`. Docs: `configuration.md`.
   Upstream candidate (stock Freqtrade on Hyperliquid has the same bursts).
+  Deployed 2026-12-11 (fork `5b13b6f58`, setting on): sats 12:45 UTC, the live bot 13:18 UTC. 429s only in the startup
+  scan since (the live bot: none in 20 minutes over four refreshes, 45-106 an hour before); the meter's busiest minute 604
+  (the live bot) and 802 (sats, 5m + 1h refresh), against ~2,600 before.
 - **Later, only if C shows a need: true batching.** One `create_orders` and one `cancel_orders_for_symbols` a loop
   for all pairs. Saves IP weight and round trips in bursts (startup, a new ladder, a pause cancelling everything),
   not address budget. Needs `execute_entry` / `execute_trade_exit` split into prepare, send and apply: large
