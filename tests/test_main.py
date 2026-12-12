@@ -1,5 +1,7 @@
 # pragma pylint: disable=missing-docstring
 
+import gc
+import platform
 import re
 from copy import deepcopy
 from pathlib import Path
@@ -12,6 +14,7 @@ from freqtrade.enums import State
 from freqtrade.exceptions import ConfigurationError, FreqtradeException, OperationalException
 from freqtrade.freqtradebot import FreqtradeBot
 from freqtrade.main import main
+from freqtrade.system import gc_set_threshold
 from freqtrade.worker import Worker
 from tests.conftest import (
     log_has,
@@ -44,9 +47,11 @@ def test_parse_args_backtesting(mocker) -> None:
     backtesting_mock = mocker.patch("freqtrade.commands.start_backtesting")
     backtesting_mock.__name__ = PropertyMock("start_backtesting")
     # it's sys.exit(0) at the end of backtesting
+    gc_mock = mocker.patch("freqtrade.main.gc_set_threshold")
     with pytest.raises(SystemExit):
         main(["backtesting"])
     assert backtesting_mock.call_count == 1
+    gc_mock.assert_called_once_with(live=False)
     call_args = backtesting_mock.call_args[0][0]
     assert call_args["config"] == ["config.json"]
     assert call_args["verbosity"] is None
@@ -195,8 +200,10 @@ def test_main_reload_config(mocker, default_conf, caplog) -> None:
         ["trade", "-c", "tests/testdata/testconfigs/main_test_config.json"]
     ).get_parsed_arg()
     worker = Worker(args=args, config=default_conf)
+    gc_mock = mocker.patch("freqtrade.main.gc_set_threshold")
     with pytest.raises(SystemExit):
         main(["trade", "-c", "tests/testdata/testconfigs/main_test_config.json"])
+    gc_mock.assert_called_once_with(live=True)
 
     assert log_has("Using config: tests/testdata/testconfigs/main_test_config.json ...", caplog)
     assert worker_mock.call_count == 4
@@ -234,3 +241,18 @@ def test_reconfigure(mocker, default_conf) -> None:
     # Verify we have a new instance with the new config
     assert freqtrade is not freqtrade2
     assert freqtrade.config["stake_amount"] + 1 == freqtrade2.config["stake_amount"]
+
+
+@pytest.mark.skipif(platform.python_implementation() != "CPython", reason="CPython only")
+@pytest.mark.parametrize("live", [True, False])
+def test_gc_set_threshold(live) -> None:
+    threshold = gc.get_threshold()
+    try:
+        gc_set_threshold(live=live)
+        if live:
+            # Older generations keep their thresholds, so cycles leaving gen0 are still collected
+            assert gc.get_threshold() == (50_000, threshold[1], threshold[2])
+        else:
+            assert gc.get_threshold() == (50_000, 500, 1000)
+    finally:
+        gc.set_threshold(*threshold)
