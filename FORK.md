@@ -32,6 +32,7 @@ C done; D already covered by the strategy's 5% window).
 | - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
 | - | Add or remove margin of isolated positions | Fork | Medium, done |
 | - | API memory leak: GC thresholds, `/historic_balance` reflection | Fork | Small, done |
+| - | Orders not found by their id: look in the open orders | Fork | Small, done |
 | - | Trade count shows more trades than wins + losses | FreqDroid | Small |
 | - | Spot and perps in one bot | Dropped | - |
 | - | Per-pair margin mode | Dropped (all isolated is fine) | - |
@@ -555,6 +556,23 @@ and was OOM-killed, in steps during FreqDroid/FreqUI polling, flat with the apps
   With a small database (20 trades) the replay did not grow either way: the leak scales with the trade history.
 - Not the cause: the message websocket (clients reading, frozen, reconnecting), `MALLOC_ARENA_MAX`, the exchange
   websocket (off on the live bot since 2026-12-10, likely the same leak then).
+
+## Orders not found by their id
+
+Done (2026-12-12, commit `exchange: look for an order not found by its id in the open orders`, not deployed),
+setting `exchange.fetch_order_open_fallback`, needs
+`fetch_open_orders_all` (Hyperliquid). On 2026-12-11 Hyperliquid's `orderStatus` answered `unknownOid` for one of
+the live bot's resting orders while `frontendOpenOrders` listed it; every other resting order
+was found, and once the order was cancelled `orderStatus` found it again. `cancel_open_orders_of_trade` fetches each
+open order before cancelling it, so the trade's target exit was skipped 48 times (each try also spent
+~35 s in `fetch_order`'s 5 retries). Unstuck by hand: the order cancelled on Hyperliquid, its row marked cancelled,
+the bot restarted.
+- `Exchange.fetch_order`: on `OrderNotFound`, `_fetch_order_from_open_orders` looks the id up in
+  `fetch_open_orders_all()` (one `frontendOpenOrders` call per perp dex, weight 20) and returns that order, with a
+  warning. Not open, or the list fails: `RetryableOrderError` and the retries as before (a list call per try).
+- Open orders only: `historicalOrders` keeps only the newest ~2,000 order events (the live bot's reached back ~20 hours),
+  and the failure seen was on an open order. A closed order `orderStatus` does not find still fails as before.
+- `validate_poll_open_orders` checks both settings. Tests `tests/exchange/test_fetch_order_open_fallback.py`.
 
 ## Trade count vs wins and losses (FreqDroid)
 
