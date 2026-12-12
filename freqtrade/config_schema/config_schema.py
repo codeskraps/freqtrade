@@ -328,6 +328,13 @@ class ExchangeConfig(_ConfigModel):
             " charge per candle returned (Hyperliquid)."
         ),
     )
+    fetch_order_open_fallback: bool = Field(
+        default=False,
+        description=(
+            "When the exchange does not find an order by its id, look for it in the open "
+            "orders of all pairs before retrying. Only for exchanges that support it."
+        ),
+    )
     use_public_trades: bool = Field(
         default=False,
         description=(

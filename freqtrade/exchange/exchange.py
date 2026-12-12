@@ -284,6 +284,8 @@ class Exchange(LoggingMixin):
         self._ohlcv_max_poll_interval_ms = self._ft_has["ohlcv_max_poll_interval_secs"] * 1000
         # Refresh a cached pair with the missing candles only, not the full candle limit
         self._ohlcv_partial_refresh = exchange_conf.get("ohlcv_partial_refresh", False)
+        # Look for an order the exchange does not find by id in the open orders of all pairs
+        self._fetch_order_open_fallback = exchange_conf.get("fetch_order_open_fallback", False)
 
         # Initialize ccxt objects
         ccxt_config = self._ccxt_config
@@ -933,11 +935,16 @@ class Exchange(LoggingMixin):
                 logger.info(f"Demo trading enabled for {self.name}")
 
     def validate_poll_open_orders(self, exchange_conf: dict) -> None:
-        """poll_open_orders needs an exchange that returns the open orders of all pairs at once."""
-        if exchange_conf.get("poll_open_orders", False) and not (
-            self.get_option("fetch_open_orders_all") and self.exchange_has("fetchOpenOrders")
-        ):
-            raise ConfigurationError(f"poll_open_orders is not supported for {self.name}.")
+        """
+        poll_open_orders and fetch_order_open_fallback need an exchange that returns the open
+        orders of all pairs at once.
+        """
+        supported = self.get_option("fetch_open_orders_all") and self.exchange_has(
+            "fetchOpenOrders"
+        )
+        for setting in ("poll_open_orders", "fetch_order_open_fallback"):
+            if exchange_conf.get(setting, False) and not supported:
+                raise ConfigurationError(f"{setting} is not supported for {self.name}.")
 
     def validate_api_meter(self, exchange_conf: dict) -> None:
         """api_meter needs the exchange's rate-limit costs."""
@@ -1833,6 +1840,23 @@ class Exchange(LoggingMixin):
         except ccxt.BaseError as e:
             raise OperationalException(e) from e
 
+    def _fetch_order_from_open_orders(self, order_id: str) -> CcxtOrder | None:
+        """
+        fetch_order_open_fallback: the order as the open orders of all pairs have it, for an
+        order the exchange does not find by its id. None when the setting is off, the order is
+        not open, or the open orders cannot be fetched (fetch_order then retries as before).
+        """
+        if not self._fetch_order_open_fallback:
+            return None
+        try:
+            order = self.fetch_open_orders_all().get(order_id)
+        except (TemporaryError, OperationalException) as e:
+            logger.warning(f"Could not look for order {order_id} in the open orders: {e}")
+            return None
+        if order is not None:
+            logger.warning(f"Order {order_id} not found by its id, found in the open orders.")
+        return order
+
     @retrier(retries=API_FETCH_ORDER_RETRY_COUNT)
     def fetch_order(self, order_id: str, pair: str, params: dict | None = None) -> CcxtOrder:
         if self._config["dry_run"]:
@@ -1848,6 +1872,8 @@ class Exchange(LoggingMixin):
             order = self._order_contracts_to_amount(order)
             return order
         except ccxt.OrderNotFound as e:
+            if (open_order := self._fetch_order_from_open_orders(order_id)) is not None:
+                return open_order
             raise RetryableOrderError(
                 f"Order not found (pair: {pair} id: {order_id}). Message: {e}"
             ) from e
