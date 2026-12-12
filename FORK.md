@@ -479,6 +479,26 @@ and a force entry with side short opened one, past the strategy. Now `short_allo
 lists `/forceshort` only when the strategy can short. No setting: stock behaviour here is a bug, and a good first
 upstream pull request. Tests in `tests/rpc/test_rpc_can_short.py`. Not deployed yet.
 
+Merged upstream 2026-12-12 (freqtrade/freqtrade#13812, merge `bd06b0c96` on `develop`), in a reviewed form that
+differs from the fork commit:
+
+| | Fork (`rpc: shorts follow the strategy's can_short ...`) | Upstream (`428aaae68` + `6c5a19560` by xmatthias) |
+|---|---|---|
+| Short check | in `_force_entry_validations(pair, order_side)`, for every force entry | own `_force_entry_side_validations(is_short)`, **only for a new trade**: a force entry that adds to an open short passes (the Spot check moved there too) |
+| `_force_entry_validations` | signature unchanged | `order_side` argument removed |
+| Telegram `/show_config` | still the trading-mode check (`short_allowed` true) | passes `can_short` |
+| Telegram menu, `/forceshort` with no pair | `/forceshort` still in the command menu; pair buttons offered | hidden from the menu; refused with the message before the buttons |
+| Telegram `/help` | `/forceshort` hidden | same |
+| Tests, docs | `tests/rpc/test_rpc_can_short.py`; no docs | in `test_rpc.py`, `test_rpc_apiserver.py`, `test_rpc_telegram.py`; `docs/configuration.md`, `rest-api.md`, `telegram-usage.md` |
+
+On the first release tag that contains it (check with `git merge-base --is-ancestor bd06b0c96 <tag>`): drop the fork's
+feature commit and its FORK.md commit (`fork: shorts follow can_short`) in the rebase, delete
+`tests/rpc/test_rpc_can_short.py` with it, and keep upstream's code as is. Then re-check on sats, where LadderFlip has
+`can_short = False`: `/show_config` and FreqUI give `short_allowed: false`, a short force entry is refused, and
+Telegram hides `/forceshort`. The only behaviour change for the bots is the add-to-an-open-short case, which can't
+happen while `can_short = False`. The later fork commits in `rpc.py` / `telegram.py` (graceful pause, isolated margin,
+`/historic_balance`) touch other hunks, so they should rebase cleanly; check anyway.
+
 ## Backtest speed: closed-trade profit
 
 Done (2026-12-09, commit `persistence: backtests read the closed-trade profit from a running total`). In backtests,

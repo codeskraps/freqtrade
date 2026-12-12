@@ -45,6 +45,15 @@ git push origin <new tag> && git push --force-with-lease origin codeskraps
 Re-check the line numbers FORK.md quotes, and every place a feature hooks into upstream code: a clean rebase does not
 mean the hook still means the same thing. `fork/build.sh` refuses to build when `FT_TAG` and the base tag differ.
 
+**Fork features merged upstream.** Before the rebase, check which of the fork's upstream PRs the new tag contains
+(`git merge-base --is-ancestor <merge commit> <new tag>`; FORK.md lists the merge commit in each feature's section).
+The merged version is the reviewed one and differs from the fork's commit, so don't let the rebase "resolve" it: drop
+the fork's commit (and its FORK.md commit and fork-only tests) with
+`GIT_SEQUENCE_EDITOR="sed -i '' '/^pick [0-9a-f]* <subject>/d'"` on the rebase, keep upstream's code, then go through
+the differences FORK.md's section lists: anything in later fork commits or in the bots repo that relied on the fork's
+version (names, signatures, behaviour) gets adapted, and the behaviour is re-checked on sats before the live bot. Then mark
+the feature in FORK.md as "upstream since <tag>".
+
 ## Writing code here
 
 - Upstream conventions: ruff (line length 100, config in `pyproject.toml`), mypy, type hints, pytest. Before a commit:
