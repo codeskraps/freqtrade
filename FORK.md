@@ -31,6 +31,7 @@ C done; D already covered by the strategy's 5% window).
 | - | Backtest speed: closed-trade profit as a running total | Fork | Small, done |
 | - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
 | - | Add or remove margin of isolated positions | Fork | Medium, done |
+| - | API memory leak: GC thresholds, `/historic_balance` reflection | Fork | Small, done |
 | - | Trade count shows more trades than wins + losses | FreqDroid | Small |
 | - | Spot and perps in one bot | Dropped | - |
 | - | Per-pair margin mode | Dropped (all isolated is fine) | - |
@@ -535,6 +536,25 @@ returns margin to add (> 0) or remove (< 0). Pieces:
 
 Tests: `tests/freqtradebot/test_isolated_margin.py`; docs: `docs/strategy-callbacks.md` ("Adjust isolated margin").
 Upstream: open an issue with this API before a pull request.
+
+## API memory leak
+
+Done (2026-12-12, commits `system: keep the older GC generations' thresholds` and `rpc: read the wallet history
+without reflecting its table`). The live bot's Freqtrade grew from ~400 MB to its 1.4 GB cap in under 3 hours on 2026-12-11
+and was OOM-killed, in steps during FreqDroid/FreqUI polling, flat with the apps closed (the live bot's server doc).
+- **GC thresholds (the cause).** `gc_set_threshold()` set `(50_000, 500, 1000)`: on Python 3.14 the older generations
+  were next to never collected, so reference cycles that outlived one young collection were never freed. Every API
+  request that loads trades with their orders (`/trades`, `/balance`, `/profit_all`, ...) left its Trade <-> Order
+  objects behind, ~1.5 MB a request with the live bot's 201 trades / 1,753 orders (`gc.collect()` freed all of them). Now
+  `(50_000, g1, g2)`, the older generations keep the defaults: 600 loads of the live bot's trades 1,169 MB -> ~340 MB (flat),
+  and faster than the defaults. Test `tests/test_gc_setup.py`. Upstream has the same code: a pull request candidate.
+- **`/historic_balance`.** `read_sql("wallet_history")` reflected the table on every call, ~68 KB kept per call. Now a
+  select on the model's table. Test `test_api_historic_balance_no_reflection`. Upstream has the same code.
+- Checked by replaying the live bot's 14:00-14:45 API log (1,868 requests, FreqDroid + FreqUI, at 3x) against a dry run of
+  the live bot's config and a copy of its database in the fork image: 450 -> 1,276 MB before, 448 -> 508 MB (flat) after.
+  With a small database (20 trades) the replay did not grow either way: the leak scales with the trade history.
+- Not the cause: the message websocket (clients reading, frozen, reconnecting), `MALLOC_ARENA_MAX`, the exchange
+  websocket (off on the live bot since 2026-12-10, likely the same leak then).
 
 ## Trade count vs wins and losses (FreqDroid)
 
