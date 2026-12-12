@@ -554,12 +554,15 @@ and was OOM-killed, in steps during FreqDroid/FreqUI polling, flat with the apps
 - Checked by replaying the live bot's 14:00-14:45 API log (1,868 requests, FreqDroid + FreqUI, at 3x) against a dry run of
   the live bot's config and a copy of its database in the fork image: 450 -> 1,276 MB before, 448 -> 508 MB (flat) after.
   With a small database (20 trades) the replay did not grow either way: the leak scales with the trade history.
+- Deployed to sats and the live bot 2026-12-12 00:44/00:50 UTC (`58ad85557`), with the exchange websocket back on
+  (off since 2026-12-10 for a growth that was most likely this leak).
 - Not the cause: the message websocket (clients reading, frozen, reconnecting), `MALLOC_ARENA_MAX`, the exchange
   websocket (off on the live bot since 2026-12-10, likely the same leak then).
 
 ## Orders not found by their id
 
-Done (2026-12-12, commit `exchange: look for an order not found by its id in the open orders`, not deployed),
+Done (2026-12-12, commit `exchange: look for an order not found by its id in the open orders`; deployed to sats and
+the live bot 2026-12-12 00:44/00:50 UTC in `58ad85557`, on in both configs),
 setting `exchange.fetch_order_open_fallback`, needs
 `fetch_open_orders_all` (Hyperliquid). On 2026-12-11 Hyperliquid's `orderStatus` answered `unknownOid` for one of
 the live bot's resting orders while `frontendOpenOrders` listed it; every other resting order
