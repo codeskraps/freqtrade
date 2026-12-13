@@ -31,7 +31,7 @@ C done; D already covered by the strategy's 5% window).
 | - | Backtest speed: closed-trade profit as a running total | Fork | Small, done |
 | - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
 | - | Add or remove margin of isolated positions | Fork | Medium, done |
-| - | API memory leak: GC thresholds, `/historic_balance` reflection | Fork | Small, done |
+| - | API memory leak: GC thresholds (upstream #13815, trade mode), `/historic_balance` reflection | Fork | Small, done |
 | - | Orders not found by their id: look in the open orders | Fork | Small, done |
 | - | Trade count shows more trades than wins + losses | FreqDroid | Small |
 | - | Spot and perps in one bot | Dropped | - |
@@ -568,9 +568,20 @@ and was OOM-killed, in steps during FreqDroid/FreqUI polling, flat with the apps
   request that loads trades with their orders (`/trades`, `/balance`, `/profit_all`, ...) left its Trade <-> Order
   objects behind, ~1.5 MB a request with the live bot's 201 trades / 1,753 orders (`gc.collect()` freed all of them). Now
   `(50_000, g1, g2)`, the older generations keep the defaults: 600 loads of the live bot's trades 1,169 MB -> ~340 MB (flat),
-  and faster than the defaults. Test `tests/test_gc_setup.py`. Upstream has the same code: a pull request candidate.
+  and faster than the defaults. Test `tests/test_gc_setup.py`.
+  Merged upstream 2026-12-13 (freqtrade/freqtrade#13815, merge `c8e9c5864` on `develop`), in **trade mode only**:
+  xmatthias kept `(50_000, 500, 1000)` for backtesting and hyperopt (faster there). Upstream:
+  `gc_set_threshold(live=args.get("command") == "trade")` in `main.py`; live calls `gc.set_threshold(50_000)`
+  (the other two keep their values), everything else as before; tests in `tests/test_main.py`. The fork commit
+  applies `(50_000, g1, g2)` to every command. On the first release tag that contains it (`git merge-base
+  --is-ancestor c8e9c5864 <tag>`): drop `system: keep the older GC generations' thresholds` in the rebase (it takes
+  `tests/test_gc_setup.py` with it), keep upstream's code, and keep this FORK.md commit (it also holds
+  `/historic_balance`). Both bots run `freqtrade trade`, so nothing changes for them: check on sats that memory stays
+  flat under FreqUI/FreqDroid polling. Backtests, hyperopt and `webserver` mode (FreqUI backtests) go back to
+  `(50_000, 500, 1000)`.
 - **`/historic_balance`.** `read_sql("wallet_history")` reflected the table on every call, ~68 KB kept per call. Now a
-  select on the model's table. Test `test_api_historic_balance_no_reflection`. Upstream has the same code.
+  select on the model's table. Test `test_api_historic_balance_no_reflection`. Upstream has the same code: a pull
+  request candidate.
 - Checked by replaying the live bot's 14:00-14:45 API log (1,868 requests, FreqDroid + FreqUI, at 3x) against a dry run of
   the live bot's config and a copy of its database in the fork image: 450 -> 1,276 MB before, 448 -> 508 MB (flat) after.
   With a small database (20 trades) the replay did not grow either way: the leak scales with the trade history.
