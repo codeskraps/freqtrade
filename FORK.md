@@ -33,6 +33,7 @@ C done; D already covered by the strategy's 5% window).
 | - | Add or remove margin of isolated positions | Fork | Medium, done |
 | - | API memory leak: GC thresholds (upstream #13815, trade mode), `/historic_balance` reflection | Fork | Small, done |
 | - | Orders not found by their id: look in the open orders | Fork | Small, done |
+| - | Balance: margin held by open orders, dry-run wallet history of unfilled trades | Fork | Small, done |
 | - | Trade count shows more trades than wins + losses | FreqDroid | Small |
 | - | Spot and perps in one bot | Dropped | - |
 | - | Per-pair margin mode | Dropped (all isolated is fine) | - |
@@ -614,6 +615,29 @@ Not a Freqtrade bug. Example: 10 trades = 6 wins + 1 loss + 3 open, and 2 of the
 only waiting limit orders. `/profit`'s `trade_count` includes open trades; a fully cancelled unfilled entry is deleted,
 so it is not counted; a trade closed at exactly 0 counts as a win. `/profit` already returns `closed_trade_count`:
 FreqDroid should show W/L/open from it.
+
+## Balance: open-order margin and the dry-run wallet history
+
+Done (2026-12-14, commits `wallets: wallet history counts unfilled dry-run positions at their collateral` and
+`rpc: futures balance counts the margin held by open orders`). Two ways the shown balance was too low with resting
+ladders. Upstream has the same code in both places: upstream candidates (local branches
+`pr/dry-wallet-history-unfilled`, `pr/balance-order-margin`, cut from upstream/develop).
+- **Futures `/balance`** (FreqUI balance panel, bot comparison "Balance", the starting-capital %): the stake currency
+  counted only `free`, and positions add their collateral + PnL. Margin the exchange holds for open, unfilled
+  orders was in neither. For example, with a total of 4,000 and a hold of 1,000 (resting entries,
+  no positions), `/balance` showed 3,000 and -25% on a 4,000 capital. Now `free + max(used - position
+  collateral, 0)`, and the same amount is added to the bot's share: 4,000. Never below `free`, so an
+  exchange that leaves positions out of `used`, or a proxy coin with only `free` (Binance BNFCR), shows what it did.
+  Tests `test_rpc_balance_futures_open_orders`; `test_rpc_balance_futures` had an impossible wallet (used 1,000,
+  total 0), now consistent.
+- **Dry-run wallet history** (FreqUI wallet chart, daily at 00:07): `_update_dry` makes every open trade a position,
+  also those with nothing filled. The snapshot took their collateral off the stake row and valued the position at
+  `rate * 0 = 0` (negative with leverage), so each pending ladder dropped its stake. Sats 2026-12-14: 9,729.52 =
+  10,016.47 - 286.95 (20 unfilled trades). Now a position with no size counts at its collateral, as `/balance`
+  already did. Test `test_record_wallet_state_unfilled_position`. Snapshots already stored stay as they were.
+- Not changed: in unified Hyperliquid accounts the balance comes from the spot endpoint, and whether its USDC `total`
+  includes perp unrealized PnL (the `balance_includes_unrealized_pnl` flag assumes so) was not checked: The live bot had no
+  open position on 2026-12-14. Check it with an open position before trusting the wallet history's PnL there.
 
 ## Dropped
 
