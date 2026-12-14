@@ -255,8 +255,10 @@ How exposed the short is:
 - **The research did not model ADL.** Its hedge returns leave out this rare gap cost.
 
 The hedge book:
-1. **Watches the legs continuously.** It subscribes to the `userFills` and `userEvents` websockets, and checks each
-   loop that the short's `szi` still covers the spot HYPE within the tolerance.
+1. **Watches the legs continuously.** Every bot loop (`hedge.watch_seconds`) it reads the short and checks that
+   its `szi` still covers the spot HYPE within the tolerance. ~~Websockets (`userFills`, `userEvents`)~~: dropped
+   2026-12-14, the bot loop owns the connection and runs every 5s, so a websocket would not restore sooner
+   (HEDGE.md step 5).
 2. **Treats a short smaller than wanted as ADL (or any outside close), unless the bot itself is trimming.**
    - It re-shorts at once: a marketable limit with a slippage cap, retried until the delta is back within tolerance.
    - The carry rule then decides separately whether to stay in. The ADL itself is not an exit signal.
