@@ -885,7 +885,9 @@ def test_rpc_balance_futures(default_conf_usdt, mocker):
         get_all_positions=MagicMock(
             return_value={short_pos.symbol: short_pos, long_pos.symbol: long_pos}
         ),
-        get_all_balances=MagicMock(return_value={"USDT": Wallet("USDT", 1000.0, 1000.0, 0.0)}),
+        get_all_balances=MagicMock(
+            return_value={"USDT": Wallet("USDT", free=1000.0, used=250.0, total=1250.0)}
+        ),
     )
 
     rpc = RPC(freqtradebot)
@@ -905,6 +907,56 @@ def test_rpc_balance_futures(default_conf_usdt, mocker):
     assert stake_pos["currency"] == "USDT"
     assert stake_pos["est_stake_bot"] == 990.0
     assert stake_pos["bot_owned"] == 990.0
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_rpc_balance_futures_open_orders(default_conf_usdt, mocker, dry_run):
+    """Margin held by open (unfilled) orders is part of the balance.
+
+    "free" excludes it, and only the collateral of positions is added back as positions.
+    USDT: free 700, used 300 (100 position collateral + 200 held by open orders).
+    Position: collateral 100, leverage 1, position 1, rate 120 -> equity 120.
+    """
+    from freqtrade.wallets import PositionWallet, Wallet
+
+    mocker.patch.multiple(
+        EXMS,
+        validate_trading_mode_and_margin_mode=MagicMock(),
+        get_balances=MagicMock(return_value={}),
+        get_tickers=MagicMock(return_value={}),
+        get_conversion_rate=MagicMock(return_value=120.0),
+        get_pair_base_currency=MagicMock(side_effect=lambda pair: pair.split("/")[0]),
+    )
+    default_conf_usdt["dry_run"] = dry_run
+    default_conf_usdt["trading_mode"] = "futures"
+    default_conf_usdt["margin_mode"] = "isolated"
+    freqtradebot = get_patched_freqtradebot(mocker, default_conf_usdt)
+
+    pos = PositionWallet(
+        symbol="FOO/USDT:USDT", position=1.0, leverage=1.0, collateral=100.0, side="long"
+    )
+    mocker.patch.multiple(
+        freqtradebot.wallets,
+        get_all_positions=MagicMock(return_value={pos.symbol: pos}),
+        get_all_balances=MagicMock(
+            return_value={"USDT": Wallet("USDT", free=700.0, used=300.0, total=1000.0)}
+        ),
+        get_free=MagicMock(return_value=700.0),
+    )
+
+    rpc = RPC(freqtradebot)
+    result = rpc._rpc_balance(
+        default_conf_usdt["stake_currency"], default_conf_usdt["fiat_display_currency"]
+    )
+
+    stake_pos = result["currencies"][0]
+    assert stake_pos["currency"] == "USDT"
+    assert stake_pos["est_stake"] == 900.0
+    # available to the bot: 700 * 0.99 - no open trades
+    assert stake_pos["bot_owned"] == pytest.approx(693.0)
+    assert stake_pos["est_stake_bot"] == pytest.approx(893.0)
+    assert result["total"] == 1020.0
+    assert result["total_bot"] == pytest.approx(1013.0)
 
 
 def test_rpc_start(mocker, default_conf) -> None:
