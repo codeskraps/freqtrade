@@ -619,7 +619,8 @@ FreqDroid should show W/L/open from it.
 ## Balance: open-order margin and the dry-run wallet history
 
 Done (2026-12-14, commits `wallets: wallet history counts unfilled dry-run positions at their collateral` and
-`rpc: futures balance counts the margin held by open orders`). Two ways the shown balance was too low with resting
+`rpc: futures balance counts the margin held by open orders`; deployed to sats and the live bot 2026-12-14
+10:05/10:17 UTC in `f54b40a6a`). Two ways the shown balance was too low with resting
 ladders. Upstream has the same code in both places: upstream candidates (local branches
 `pr/dry-wallet-history-unfilled`, `pr/balance-order-margin`, cut from upstream/develop).
 - **Futures `/balance`** (FreqUI balance panel, bot comparison "Balance", the starting-capital %): the stake currency
