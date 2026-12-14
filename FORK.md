@@ -24,7 +24,7 @@ Two branches, two images, decided 2026-12-14 (user's call): the hedge stays out 
 | Branch | What | Image | Bots |
 |---|---|---|---|
 | `codeskraps` | tag + the fork commits (everything in this file except item 4) | `freqtrade-fork:<sha>` / `:latest` | sats and the live bot today; any bot without the hedge |
-| `codeskraps-hedge` | `codeskraps` + the hedge book commits (item 4; status in `HEDGE.md` on that branch) | `freqtrade-fork-hedge:<sha>` / `:latest` | the hedge's dry run (sats, H2) and live (H3) when they move |
+| `codeskraps-hedge` | `codeskraps` + the hedge book commits (item 4; status in `HEDGE.md` on that branch) | `freqtrade-fork-hedge:<sha>` / `:latest` | the live bot when the hedge goes live (H3); no dry run of the hedge (sats stays on `freqtrade-fork`) |
 
 - **Fork changes go into `codeskraps` first**, never into the hedge branch. Then `fork/sync-hedge.sh` rebases the
   hedge commits onto the new `codeskraps` tip, so the hedge branch always has the whole fork.
@@ -208,7 +208,9 @@ Design:
   - Reports: a `/hedge` endpoint; ladder, hedge and total in `/profit` and `/balance`; `hedge_fill` webhooks for
     FreqDroid.
   - Its own Hyperliquid connection for the spot and perp orders.
-  - Dry run: fills simulated at the mid with the research's costs (7 bps spot, 4.5 bps perp, 3 bps slippage a leg).
+  - ~~Dry run: fills simulated at the mid with the research's costs.~~ **Dropped 2026-12-14** (user's call): sats
+    stays on `freqtrade-fork`; in a dry run the hedge book only observes, and the hedge is tested on the live bot,
+    observe mode first, then orders at a small cap.
 - Strategy: the carry rule and the margin sell-down, ported from the copytrade repo's `engine/carry.py`.
 
 **Portfolio margin: decided.** The live account has been on portfolio margin since 2026-12-14
