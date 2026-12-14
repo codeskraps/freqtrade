@@ -18,11 +18,16 @@ there as `bots:<path>`. The strategy is `bots:user_data/strategies/ladder_flip.p
 
 - Branch **`codeskraps`**, based on an upstream release **tag** (now `2026.11`), not on `develop`. It is a short stack
   of commits: the fork setup (FORK.md, this file, `fork/`), then **one commit per feature**.
+- Branch **`codeskraps-hedge`** = `codeskraps` + the hedge book commits (FORK.md item 4). Fork changes go into
+  `codeskraps` only, then `fork/sync-hedge.sh` rebases the hedge commits onto it. Each branch builds its own image
+  (`freqtrade-fork`, `freqtrade-fork-hedge`; `fork/image.sh`). FORK.md, "Branches and images", has the rules and which
+  bot runs which. Hedge build notes go in `HEDGE.md` (hedge branch only).
 - Every feature sits behind a config setting whose default is stock Freqtrade behaviour, so the stock tests keep
   passing and a feature can be turned off on a server without a rebuild.
 - Fixing a feature later: `git commit --fixup=<feature sha>`, then
-  `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash <base tag>` (no interactive editor here). After any rewrite,
-  `git push --force-with-lease origin codeskraps`. Never force-push without `--with-lease`.
+  `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash <base tag>` (no interactive editor here). After any rewrite of
+  `codeskraps`, `fork/sync-hedge.sh`, then `git push --force-with-lease origin codeskraps codeskraps-hedge`. A fix
+  to a hedge commit: the same on `codeskraps-hedge` with `--autosquash codeskraps`. Never force-push without `--with-lease`.
 - Commit identity is `dev@codeskraps.com`, set by the git config. No Claude attribution lines.
 - Commit messages: `<area>: <what>`, e.g. `freqtradebot: graceful pause keeps adds running (graceful_pause)`.
 - Upstream PRs: one local branch `pr/<name>` per change, cut from `upstream/develop`, upstream commit style
@@ -39,7 +44,9 @@ git fetch upstream --tags
 git rebase --onto <new tag> <old tag> codeskraps
 # set FT_TAG to <new tag> in fork/Dockerfile and fork/Dockerfile.test (amend into the fork setup commit)
 fork/setup-venv.sh && fork/test.sh && fork/test.sh --docker
-git push origin <new tag> && git push --force-with-lease origin codeskraps
+fork/sync-hedge.sh   # the hedge commits onto the rebased fork (old base found from origin/codeskraps)
+git checkout codeskraps-hedge && fork/test.sh && git checkout codeskraps
+git push origin <new tag> && git push --force-with-lease origin codeskraps codeskraps-hedge
 ```
 
 Re-check the line numbers FORK.md quotes, and every place a feature hooks into upstream code: a clean rebase does not
@@ -82,7 +89,8 @@ the feature in FORK.md as "upstream since <tag>".
   blaming a change.
 - Docker Desktop must be running for `--docker` and the image builds. If `docker info` fails, ask the user to start
   it.
-- Image: `fork/build.sh` builds `freqtrade-fork:<sha>` for this Mac; `fork/build.sh --amd64` for the servers.
+- Image: `fork/build.sh` builds `<image>:<sha>` for this Mac (`freqtrade-fork` on `codeskraps`,
+  `freqtrade-fork-hedge` on `codeskraps-hedge`); `fork/build.sh --amd64` for the servers.
   [fork/Dockerfile](fork/Dockerfile) is `FROM freqtradeorg/freqtrade:<tag>` with `freqtrade/` copied over the stock
   package (FreqUI stays, the dependencies stay the official ones).
 

@@ -8,13 +8,37 @@ The bots, strategies and configs live in a separate repo, the bots repo
 (private, local `~/Repos/freqtrade`). Paths written `bots:<path>` are in
 that repo.
 
-Status (2026-12-09): items 1, 2, 3a, 3b, can-short, backtest speed, isolated margin, 5a and 5b done.
+Status (2026-12-09): items 1, 2, 3a, 3b, can-short, backtest speed, isolated margin, 5a and 5b done. Since 2026-12-14
+item 4 (the hedge) is built on its own branch, `codeskraps-hedge` ("Branches and images" below).
 Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv,
 test runner, image build and the sats test-bed procedure are in `CLAUDE.md` and `fork/`. The **sats dry run runs the
 fork image** (deploys in `bots:docs/SATS_SERVER.md`), and the live bot too since 2026-12-10
 (the live bot's server doc). Left: 4 (the hedge), and
 before 5b goes live, 5c (2026-12-10): Hyperliquid's rate limits and margin with many resting orders (A, B and
 C done; D already covered by the strategy's 5% window).
+
+## Branches and images: the fork and the hedge
+
+Two branches, two images, decided 2026-12-14 (user's call): the hedge stays out of bots that don't need it.
+
+| Branch | What | Image | Bots |
+|---|---|---|---|
+| `codeskraps` | tag + the fork commits (everything in this file except item 4) | `freqtrade-fork:<sha>` / `:latest` | sats and the live bot today; any bot without the hedge |
+| `codeskraps-hedge` | `codeskraps` + the hedge book commits (item 4; status in `HEDGE.md` on that branch) | `freqtrade-fork-hedge:<sha>` / `:latest` | the hedge's dry run (sats, H2) and live (H3) when they move |
+
+- **Fork changes go into `codeskraps` first**, never into the hedge branch. Then `fork/sync-hedge.sh` rebases the
+  hedge commits onto the new `codeskraps` tip, so the hedge branch always has the whole fork.
+- **Monthly upstream release:** rebase `codeskraps` onto the new tag (CLAUDE.md, "Moving to a new Freqtrade
+  release"), then `fork/sync-hedge.sh` before pushing (it finds the old base from `origin/codeskraps`), test both
+  branches, push both with `--force-with-lease`.
+- **Images follow the branch:** `fork/build.sh` and `fork/deploy-sats.sh` read it (`fork/image.sh`): `codeskraps`
+  builds `freqtrade-fork`, `codeskraps-hedge` builds `freqtrade-fork-hedge`. On a server they build in `~/<image>`.
+- **Which bot runs which image** is set by the `image:` line of its compose file in the bots repo
+  (`bots:deploy/<bot>/docker-compose.yml`), and written in its server doc (`bots:docs/SATS_SERVER.md`,
+  the live bot's server doc). Moving a bot to the hedge image changes only that line; with `hedge.enabled` off it
+  behaves as the fork.
+- **Docs:** FORK.md and CLAUDE.md live on `codeskraps` (edit them there, then sync). Hedge build notes go in
+  `HEDGE.md`, which only the hedge branch has, so the monthly rebase never conflicts on them.
 
 ## Summary
 
@@ -157,6 +181,10 @@ first start, the open trades' -0.99 placeholder stops are cleared.
 
 ## 4. Hedge book
 
+**Built on the `codeskraps-hedge` branch, not here** (see "Branches and images"); its build steps and status are in
+`HEDGE.md` on that branch. The design below is the reference.
+
+
 Want: the HYPE carry hedge (HYPE spot long plus an equal HYPE perp short) in the same bot as the ladder, so the bot
 knows the hedge is open and handles its balance and stats, without mixing it into the ladder's stats.
 
@@ -173,8 +201,10 @@ Design:
   HYPE rally instead of being liquidated.
 - Fork, a hedge book:
   - A table of hedge fills and funding payments, so the hedge survives restarts and keeps its history.
-  - Wallet: the ladder's budget leaves out the hedge's capital (spot HYPE plus the short's margin) and keeps a
-    reserve for the cross short. The starting balance no longer moves with HYPE's price.
+  - Wallet: ~~the ladder's budget leaves out the hedge's capital~~. **Changed 2026-12-14:** the ladder keeps
+    sizing from the full equity (`available_capital` + closed ladder profit), which the pre-registered B30 + hedge
+    test passed at 60% (`bots:docs/research/RESULTS.md`, "B30 ladder + HYPE hedge"); sized from more than the
+    account, it failed. The hedge's capital only leaves the ladder's reports.
   - Reports: a `/hedge` endpoint; ladder, hedge and total in `/profit` and `/balance`; `hedge_fill` webhooks for
     FreqDroid.
   - Its own Hyperliquid connection for the spot and perp orders.
