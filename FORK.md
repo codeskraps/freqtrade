@@ -181,12 +181,58 @@ Design:
   - Dry run: fills simulated at the mid with the research's costs (7 bps spot, 4.5 bps perp, 3 bps slippage a leg).
 - Strategy: the carry rule and the margin sell-down, ported from the copytrade repo's `engine/carry.py`.
 
-**Decide first: portfolio margin or unified.** The research assumes a portfolio-margin account, where the spot HYPE
-is collateral for the short. The live account is **`unifiedAccount`** (Hyperliquid `userAbstraction`, checked
-2026-12-07). As far as we know, in a unified account spot HYPE is not perp collateral, so the short needs its own USDC
-margin on top of the spot. Either the account moves to portfolio margin (if Hyperliquid allows it), or the hedge's
-share and sell-down levels are re-run in `research/hedge.py` with unified margin, pre-registered as
-`bots:docs/research/README.md` requires.
+**Portfolio margin: decided.** The live account has been on portfolio margin since 2026-12-14
+(`userAbstraction` `portfolioMargin`). A small manual probe hedge (HYPE spot + an equal HYPE perp short) was
+captured read-only before, during and after; findings and raw responses are in `bots:docs/research/hedge_probe/`
+(FINDINGS.md). What it fixes for the hedge book:
+
+- **Margin mode.** The short must be **cross, at HYPE's maximum leverage (10x)**:
+  - Hyperliquid keeps a coin's last margin mode and leverage. HYPE still had isolated 1x from the ladder, and the
+    first probe short opened isolated: portfolio margin ignored it and the spot backed nothing.
+  - So the hedge's own connection sets cross 10x on HYPE before its first short. A mode change is refused on an open
+    position.
+  - Cross 10x has the same `portfolioMarginRatio`, maintenance and liquidation price as cross 1x (far away
+    for the probe), and holds a tenth of the USDC (`spotHold`).
+- **Balances.** Read from `spotClearinghouseState`, not from ccxt:
+  - The spot HYPE's collateral value shows up as a negative USDT0 `hold` (HYPE x 0.65). ccxt maps it to a phantom
+    `USDT` free balance.
+  - At 10x the USDC `hold` turns negative, and ccxt's free USDC exceeds the total.
+  - The ladder's USDC is USDC `total` - `spotHold` (the short's margin). HYPE and USDT stay out of Freqtrade's
+    wallet and `/balance`.
+- **Margin and ratio.** ccxt `fetch_positions` gives no `maintenanceMargin` and no `marginRatio` for cross. Read
+  `crossMaintenanceMarginUsed` and `portfolioMarginRatio` from `/info`. Maintenance came out at 5% of the short's
+  notional, as the research models.
+- **Funding.** ccxt `fetch_funding_history` returns every coin's funding labelled with the requested symbol (VVV
+  under HYPE). Use `userFunding` filtered on `delta.coin == "HYPE"`, or the position's `cumFunding.sinceOpen`.
+- **Legs never match exactly.** The spot fee is paid in HYPE (a little less is received than bought), and spot sizes move in
+  steps of 0.01. Compare the legs with a tolerance, not for equality.
+- **Costs** match the research: spot 6.7 bps (paid in HYPE), perp 4.7 bps. Idle USDC and HYPE are supplied to the
+  lending pool under portfolio margin, so they earn the supply rate.
+- **Symbols:** spot `HYPE/USDC` is raw `@107` (token 150); the perp `HYPE/USDC:USDC` is raw `HYPE`.
+
+**Auto-deleveraging (ADL): restore the short at once.** Hyperliquid closes profitable positions on the other side of
+a liquidated account that went below zero. For the hedge that is a fast HYPE crash, with the short in profit.
+
+How exposed the short is:
+- **Ranking:** (mark / entry) x (notional / account value). A 60% hedge sits near 0.6 on the second term, against
+  10-50 for leveraged traders, so it is near the end of the queue. The leverage setting does not enter.
+- **Not documented:** whether a portfolio-margin account's whole value counts there.
+- **What an ADL costs:** it closes the short at the previous mark price. The short's profit and the funding received
+  stay. The cost is the spot left unhedged in a falling market until the short is back, plus re-entry fees (about
+  5 bps + slippage).
+- **The research did not model ADL.** Its hedge returns leave out this rare gap cost.
+
+The hedge book:
+1. **Watches the legs continuously.** It subscribes to the `userFills` and `userEvents` websockets, and checks each
+   loop that the short's `szi` still covers the spot HYPE within the tolerance.
+2. **Treats a short smaller than wanted as ADL (or any outside close), unless the bot itself is trimming.**
+   - It re-shorts at once: a marketable limit with a slippage cap, retried until the delta is back within tolerance.
+   - The carry rule then decides separately whether to stay in. The ADL itself is not an exit signal.
+3. **Records it:** a hedge-book row with the reason, and a `hedge_fill` webhook marked as an outside close.
+4. **Detects by size, not by label.** How an ADL fill is labelled in the API (`dir`, the `liquidation` object, the
+   ledger type) is not documented. Log the raw fill when one happens.
+5. **Never adds spot to rebalance** when the short alone was cut. It restores the short, so the hedge's notional
+   stays what the carry rule set.
 
 Limits: no Freqtrade backtest of the hedge (Hyperliquid serves about 5000 candles; the HYPE research data cannot be
 re-fetched, see the copytrade README).
