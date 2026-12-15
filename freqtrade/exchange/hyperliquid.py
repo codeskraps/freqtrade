@@ -109,6 +109,15 @@ class Hyperliquid(Exchange):
         except ccxt.BaseError as e:
             raise OperationalException(e) from e
 
+    def balance_total_is_equity(self) -> bool:
+        """
+        Unified and portfolio margin accounts report the spot endpoint: USDC "total" is the idle
+        USDC plus the perp account value. Portfolio margin lowers "hold" by the credit of the other
+        coins (HYPE at its LTV), even below 0, and shows that credit as a USDT0 balance of 0 with a
+        negative hold.
+        """
+        return self.trading_mode == TradingMode.FUTURES and self.unified_account
+
     def _get_configured_hip3_dexes(self) -> list[str]:
         """Get list of configured HIP-3 DEXes, without duplicates."""
         return list(dict.fromkeys(self._config.get("exchange", {}).get("hip3_dexes", [])))

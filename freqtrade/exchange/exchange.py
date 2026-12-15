@@ -1094,6 +1094,14 @@ class Exchange(LoggingMixin):
         """
         return self.get_option("balance_includes_unrealized_pnl", False)
 
+    def balance_total_is_equity(self) -> bool:
+        """
+        Fork: whether the stake currency's "total" is the whole futures account - idle cash, the
+        margin of open orders and positions, and their PnL - while "free" is buying power, which
+        may include credit against other coins (Hyperliquid portfolio margin) and so exceed "total".
+        """
+        return False
+
     def exchange_has(self, endpoint: str) -> bool:
         """
         Checks if exchange implements a specific API endpoint.

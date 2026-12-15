@@ -968,6 +968,10 @@ class RPC:
                 }
             )
 
+        add_total, add_bot = self.__balance_from_equity(currencies)
+        total += add_total
+        total_bot += add_bot
+
         value = (
             self._fiat_converter.convert_amount(total, stake_currency, fiat_display_currency)
             if self._fiat_converter
@@ -1000,6 +1004,43 @@ class RPC:
             "trade_count": trade_count,
             "note": "Simulated balances" if self._freqtrade.config["dry_run"] else "",
         }
+
+    def __balance_from_equity(self, currencies: list[dict]) -> tuple[float, float]:
+        """
+        Fork: for exchanges whose stake "total" is the whole futures account and whose "free" is
+        buying power (Exchange.balance_total_is_equity), value the rows by what is owned: the stake
+        currency at its total less what the position rows show, other coins at their total. Coins
+        with a total of 0 (credit only) are removed. Returns what to add to total and total_bot.
+        "free" stays as reported - stake sizes use it.
+        """
+        exchange = self._freqtrade.exchange
+        if (
+            self._config.get("trading_mode", TradingMode.SPOT) != TradingMode.FUTURES
+            or self._config["dry_run"]
+            or not exchange.balance_total_is_equity()
+        ):
+            return 0.0, 0.0
+        add_total = add_bot = 0.0
+        in_positions = sum(row["est_stake"] for row in currencies if row["is_position"])
+        # Wallet.total has the unrealized PnL taken out (Wallets._strip_unrealized_pnl)
+        upnl = sum(p.unrealized_pnl for p in self._freqtrade.wallets.get_all_positions().values())
+        for row in [r for r in currencies if not r["is_position"]]:
+            is_stake = row["currency"] == exchange.get_proxy_coin()
+            if is_stake:
+                value = row["balance"] + upnl - in_positions
+            elif row["free"]:
+                value = row["est_stake"] * row["balance"] / row["free"]
+            else:
+                value = row["est_stake"]
+            # The whole row is the bot's unless its capital is limited (available_capital)
+            whole = is_stake and row["bot_owned"] >= row["free"]
+            value_bot = value if whole else min(row["est_stake_bot"], value)
+            add_total += value - row["est_stake"]
+            add_bot += value_bot - row["est_stake_bot"]
+            row.update(est_stake=value, est_stake_bot=value_bot)
+            if not row["balance"] and not is_stake:
+                currencies.remove(row)
+        return add_total, add_bot
 
     def _rpc_start(self) -> dict[str, str]:
         """Handler for start"""

@@ -959,6 +959,104 @@ def test_rpc_balance_futures_open_orders(default_conf_usdt, mocker, dry_run):
     assert result["total_bot"] == pytest.approx(1013.0)
 
 
+@pytest.mark.parametrize(
+    "usdc,usdt0_hold,hype,positions",
+    [
+        # (USDC total, hold), USDT0 hold, HYPE spot, positions, modelled on a live account.
+        # Hold below 0: the HYPE credit (LTV 0.65) is larger than the perp account value
+        (
+            (7000.0, -500.0),
+            -1950.0,
+            50.0,
+            [("HYPE/USDC:USDC", "short", 50.0, 10.0, 300.0, 25.0)],
+        ),
+        # Hold above 0, with an isolated ladder position
+        (
+            (9000.0, 1300.0),
+            -624.0,
+            16.0,
+            [
+                ("HYPE/USDC:USDC", "short", 16.0, 10.0, 96.0, 30.0),
+                ("ETH/USDC:USDC", "long", 0.1, 1.0, 137.0, -1.0),
+            ],
+        ),
+        # A 2x isolated position: its margin already contains the PnL
+        (
+            (5000.0, 600.0),
+            0.0,
+            0.0,
+            [("ETH/USDC:USDC", "long", 0.5, 2.0, 371.75, 57.35)],
+        ),
+        # Plain unified account: resting orders only
+        ((4000.0, 1000.0), 0.0, 0.0, []),
+    ],
+)
+def test_rpc_balance_futures_total_is_equity(
+    default_conf_usdt, mocker, usdc, usdt0_hold, hype, positions
+):
+    """Hyperliquid unified / portfolio margin: total is the USDC total plus the other coins."""
+    rates = {"HYPE": 60.2, "ETH": 1372.3, "USDT": 1.0}
+    total, hold = usdc
+    balances = {
+        "USDC": {"free": total - hold, "used": hold, "total": total},
+        "HYPE": {"free": hype, "used": 0.0, "total": hype},
+        "USDT": {"free": -usdt0_hold, "used": usdt0_hold, "total": 0.0},
+    }
+    mocker.patch.multiple(
+        EXMS,
+        validate_trading_mode_and_margin_mode=MagicMock(),
+        validate_stakecurrency=MagicMock(),
+        get_proxy_coin=MagicMock(return_value="USDC"),
+        get_balances=MagicMock(return_value=balances),
+        fetch_positions=MagicMock(
+            return_value=[
+                {
+                    "symbol": symbol,
+                    "side": side,
+                    "contracts": amount,
+                    "leverage": leverage,
+                    "initialMargin": margin,
+                    "unrealizedPnl": upnl,
+                }
+                for symbol, side, amount, leverage, margin, upnl in positions
+            ]
+        ),
+        _contracts_to_amount=MagicMock(side_effect=lambda pair, amount: amount),
+        get_tickers=MagicMock(return_value={}),
+        get_conversion_rate=MagicMock(side_effect=lambda coin, stake: rates.get(coin)),
+        get_pair_base_currency=MagicMock(side_effect=lambda pair: pair.split("/")[0]),
+        balance_includes_unrealized_pnl=MagicMock(return_value=True),
+        balance_total_is_equity=MagicMock(return_value=True),
+    )
+    default_conf_usdt.update(
+        stake_currency="USDC",
+        dry_run=False,
+        trading_mode="futures",
+        margin_mode="isolated",
+        available_capital=100000,
+    )
+    freqtradebot = get_patched_freqtradebot(mocker, default_conf_usdt)
+    result = RPC(freqtradebot)._rpc_balance("USDC", "USD")
+
+    assert result["total"] == pytest.approx(total + hype * rates["HYPE"])
+    # The bot's share leaves out the other coins, and never exceeds the USDC account
+    assert result["total_bot"] == pytest.approx(total)
+    rows = {row["currency"]: row for row in result["currencies"]}
+    assert "USDT" not in rows
+    assert sum(row["est_stake"] for row in rows.values()) == pytest.approx(result["total"])
+    # Buying power is shown, and used for stakes, as the exchange reports it
+    assert rows["USDC"]["free"] == pytest.approx(total - hold)
+    assert freqtradebot.wallets.get_free("USDC") == pytest.approx(total - hold)
+
+    # A bot limited to a part of the account keeps its share
+    freqtradebot.config["available_capital"] = 1000
+    collateral = sum(p[4] for p in positions)
+    limited = RPC(freqtradebot)._rpc_balance("USDC", "USD")
+    assert limited["total"] == pytest.approx(result["total"])
+    stake_row = next(r for r in limited["currencies"] if r["currency"] == "USDC")
+    assert stake_row["est_stake_bot"] == pytest.approx(1000 + max(hold - collateral, 0))
+
+
 def test_rpc_start(mocker, default_conf) -> None:
     mocker.patch("freqtrade.rpc.telegram.Telegram", MagicMock())
     mocker.patch.multiple(EXMS, fetch_ticker=MagicMock())

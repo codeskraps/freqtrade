@@ -973,3 +973,26 @@ def test_hyperliquid_market_is_tradable(default_conf_usdt, mocker, markets_hip3)
     assert exchange.market_is_tradable(markets_hip3["XYZ-TSLA/USDC:USDC"]) is False
     assert exchange.market_is_tradable(markets_hip3["VNTL-SPACEX/USDH:USDH"]) is True
     assert exchange.market_is_tradable(markets_hip3["FLX-TOKEN/USDC:USDC"]) is False
+
+
+@pytest.mark.parametrize(
+    "response,trading_mode,expected",
+    [
+        ('"portfolioMargin"', "futures", True),
+        ('"unifiedAccount"', "futures", True),
+        ('"default"', "futures", False),
+        ('"portfolioMargin"', "spot", False),
+    ],
+)
+def test_hyperliquid_balance_total_is_equity(
+    default_conf, mocker, response, trading_mode, expected
+):
+    api_mock = MagicMock()
+    api_mock.publicPostInfo = MagicMock(return_value=response)
+    default_conf.update(dry_run=False, trading_mode=trading_mode, stake_currency="USDC")
+    if trading_mode == "futures":
+        default_conf["margin_mode"] = "isolated"
+    exchange = get_patched_exchange(
+        mocker, default_conf, api_mock, exchange="hyperliquid", mock_supported_modes=False
+    )
+    assert exchange.balance_total_is_equity() is expected
