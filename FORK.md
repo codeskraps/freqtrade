@@ -718,7 +718,8 @@ ladders. Upstream has the same code in both places: upstream candidates (local b
   10,016.47 - 286.95 (20 unfilled trades). Now a position with no size counts at its collateral, as `/balance`
   already did. Test `test_record_wallet_state_unfilled_position`. Snapshots already stored stay as they were.
 - **Unified and portfolio margin accounts on Hyperliquid** (2026-12-15, commit `rpc: balance of unified Hyperliquid
-  accounts adds up to the account's equity`; not deployed yet). Their USDC `total` is everything on the perp side:
+  accounts adds up to the account's equity`; on the live bot since 2026-12-15 11:19 UTC in
+  `freqtrade-fork-hedge:76bdfbcf0`; not on sats, a dry run never reads this). Their USDC `total` is everything on the perp side:
   idle USDC plus the perp account value (order margin, positions and their PnL). Under portfolio margin Hyperliquid
   lowers the USDC `hold` by the credit of the other coins (HYPE value x its LTV 0.65), below 0 with a large spot leg,
   and shows the same credit as a USDT0 balance of 0 with a negative hold. So `free` (total - hold) is buying power, not
