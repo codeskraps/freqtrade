@@ -58,6 +58,7 @@ Two branches, two images, decided 2026-12-14 (user's call): the hedge stays out 
 | - | API memory leak: GC thresholds (upstream #13815, trade mode), `/historic_balance` reflection | Fork | Small, done |
 | - | Orders not found by their id: look in the open orders | Fork | Small, done |
 | - | Balance: margin held by open orders, dry-run wallet history of unfilled trades | Fork | Small, done |
+| - | Balance of unified / portfolio margin Hyperliquid accounts | Fork | Small, done |
 | - | Trade count shows more trades than wins + losses | FreqDroid | Small |
 | - | Spot and perps in one bot | Dropped | - |
 | - | Per-pair margin mode | Dropped (all isolated is fine) | - |
@@ -716,9 +717,18 @@ ladders. Upstream has the same code in both places: upstream candidates (local b
   `rate * 0 = 0` (negative with leverage), so each pending ladder dropped its stake. Sats 2026-12-14: 9,729.52 =
   10,016.47 - 286.95 (20 unfilled trades). Now a position with no size counts at its collateral, as `/balance`
   already did. Test `test_record_wallet_state_unfilled_position`. Snapshots already stored stay as they were.
-- Not changed: in unified Hyperliquid accounts the balance comes from the spot endpoint, and whether its USDC `total`
-  includes perp unrealized PnL (the `balance_includes_unrealized_pnl` flag assumes so) was not checked: The live bot had no
-  open position on 2026-12-14. Check it with an open position before trusting the wallet history's PnL there.
+- **Unified and portfolio margin accounts on Hyperliquid** (2026-12-15, commit `rpc: balance of unified Hyperliquid
+  accounts adds up to the account's equity`; not deployed yet). Their USDC `total` is everything on the perp side:
+  idle USDC plus the perp account value (order margin, positions and their PnL). Under portfolio margin Hyperliquid
+  lowers the USDC `hold` by the credit of the other coins (HYPE value x its LTV 0.65), below 0 with a large spot leg,
+  and shows the same credit as a USDT0 balance of 0 with a negative hold. So `free` (total - hold) is buying power, not
+  money owned. With a 30% hedge, `/balance` showed a total about 28% and a bot total about 8% above
+  the equity. Now `Exchange.balance_total_is_equity()` (Hyperliquid: a futures bot on such an account) makes `/balance`
+  value USDC at its total less what the position rows show, other coins at their total, and drop credit-only coins.
+  `free` is untouched, and so are stake sizes: the ladder may still borrow against the spot leg, as the hedge test
+  (H0) assumed. Tests `test_rpc_balance_futures_total_is_equity` (account snapshots), `test_hyperliquid_balance_total_is_equity`.
+- Open: the wallet history (daily 00:07) still takes the unrealized PnL off USDC while Hyperliquid's position margin
+  already holds it (isolated) or follows the mark price (cross), so on these accounts a snapshot misses the open PnL.
 
 ## Dropped
 
