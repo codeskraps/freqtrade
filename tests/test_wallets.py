@@ -848,6 +848,56 @@ def test_record_wallet_state_unfilled_position(mocker, default_conf_usdt, levera
 
 
 @pytest.mark.usefixtures("init_persistence")
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_record_wallet_state_total_is_equity(mocker, default_conf_usdt, dry_run):
+    # Portfolio margin account: a cross short hedging HYPE spot and an isolated long.
+    # The exchange's margin follows the mark price, so the open PnL is not in the position rows.
+    freqtrade = get_patched_freqtradebot(mocker, default_conf_usdt)
+    freqtrade.config["dry_run"] = dry_run
+    stake = default_conf_usdt["stake_currency"]
+    upnl_short, upnl_long = -40.0, -0.5
+    equity = 8000.0
+    stripped = equity - upnl_short - upnl_long
+    freqtrade.wallets._wallets = {
+        stake: Wallet(stake, free=6700.0, used=1300.0, total=stripped),
+        "HYPE": Wallet("HYPE", free=32.0, used=0.0, total=32.0),
+    }
+    freqtrade.wallets._positions = {
+        "HYPE/USDT:USDT": PositionWallet(
+            "HYPE/USDT:USDT", 32.0, 10.0, 200.0, "short", unrealized_pnl=upnl_short
+        ),
+        "ENA/USDT:USDT": PositionWallet(
+            "ENA/USDT:USDT", 350.0, 1.0, 33.0, "long", unrealized_pnl=upnl_long
+        ),
+    }
+    rates = {"HYPE": 61.9605, "ENA": 0.095119}
+    mocker.patch.object(
+        freqtrade.exchange,
+        "get_conversion_rate",
+        side_effect=lambda currency, *args, **kwargs: rates.get(currency, 1.0),
+    )
+    mocker.patch.object(freqtrade.exchange, "balance_total_is_equity", return_value=True)
+    mocker.patch.object(
+        freqtrade.exchange, "get_pair_base_currency", side_effect=lambda pair: pair.split("/")[0]
+    )
+    mocker.patch(
+        "freqtrade.persistence.trade_model.Trade.get_open_trades",
+        return_value=[MagicMock(pair="ENA/USDT:USDT", safe_base_currency="ENA")],
+    )
+
+    freqtrade.wallets.record_wallet_state()
+
+    records = {e.currency: e for e in WalletHistory.session.query(WalletHistory).all()}
+    assert records["ENA/USDT:USDT"].bot_managed is True
+    total = sum(r.total_quote for r in records.values())
+    if dry_run:
+        # Unchanged: the collateral is taken off the simulated balance
+        assert records[stake].balance == pytest.approx(stripped - 200.0 - 33.0)
+    else:
+        assert total == pytest.approx(equity + 32.0 * rates["HYPE"])
+
+
+@pytest.mark.usefixtures("init_persistence")
 def test_record_wallet_state_stores_wallet_history_error(mocker, default_conf, caplog):
     freqtrade = get_patched_freqtradebot(mocker, default_conf)
     stake_currency = default_conf["stake_currency"]

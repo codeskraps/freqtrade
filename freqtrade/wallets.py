@@ -475,7 +475,12 @@ class Wallets:
 
         # Record total balances for all currencies
         wallet_records = []
-        position_collaterals = 0.0
+        # What the position rows already show, taken off the stake currency's balance
+        in_positions = 0.0
+        # The stake currency's total is the account's equity: wallet.total has the unrealized PnL
+        # taken out (_strip_unrealized_pnl), and collateral may follow the mark price.
+        total_is_equity = not self._config["dry_run"] and self._exchange.balance_total_is_equity()
+        upnl = sum(p.unrealized_pnl for p in self._positions.values()) if total_is_equity else 0.0
         open_assets: dict[str, Trade] = {t.safe_base_currency: t for t in Trade.get_open_trades()}
         for pos in self.get_all_positions().values():
             base = self._exchange.get_pair_base_currency(pos.symbol)
@@ -505,7 +510,7 @@ class Wallets:
                 leverage=leverage,
                 bot_managed=base in open_assets,
             )
-            position_collaterals += pos.collateral
+            in_positions += (total_quote or 0.0) if total_is_equity else pos.collateral
             wallet_records.append(position_record)
 
         for wallet in self.get_all_balances().values():
@@ -515,9 +520,9 @@ class Wallets:
             is_bot_managed = (
                 self._stake_currency == wallet.currency or wallet.currency in open_assets
             )
-            balance = wallet.total - (
-                position_collaterals if wallet.currency == self._stake_currency else 0
-            )
+            balance = wallet.total
+            if wallet.currency == self._stake_currency:
+                balance += upnl - in_positions
             total_quote = rate * balance if rate else None
 
             wallet_record = WalletHistory(
