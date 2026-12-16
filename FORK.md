@@ -728,8 +728,12 @@ ladders. Upstream has the same code in both places: upstream candidates (local b
   value USDC at its total less what the position rows show, other coins at their total, and drop credit-only coins.
   `free` is untouched, and so are stake sizes: the ladder may still borrow against the spot leg, as the hedge test
   (H0) assumed. Tests `test_rpc_balance_futures_total_is_equity` (account snapshots), `test_hyperliquid_balance_total_is_equity`.
-- Open: the wallet history (daily 00:07) still takes the unrealized PnL off USDC while Hyperliquid's position margin
-  already holds it (isolated) or follows the mark price (cross), so on these accounts a snapshot misses the open PnL.
+- **Wallet history of those accounts** (2026-12-16, commit `wallets: wallet history of unified Hyperliquid accounts
+  adds up to the account's equity`): the daily snapshot (00:07 UTC, the equity chart) took the open PnL off USDC while
+  the position margin already followed the mark price, so it was lost. USDC is
+  now the equity less what the position rows show, as in `/balance`. The larger error on the live bot's chart was the hedge's
+  legs, stored as not bot managed (fixed on `codeskraps-hedge`, HEDGE.md). Test
+  `test_record_wallet_state_total_is_equity`.
 
 ## Dropped
 
