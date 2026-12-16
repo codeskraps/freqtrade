@@ -729,7 +729,8 @@ ladders. Upstream has the same code in both places: upstream candidates (local b
   `free` is untouched, and so are stake sizes: the ladder may still borrow against the spot leg, as the hedge test
   (H0) assumed. Tests `test_rpc_balance_futures_total_is_equity` (account snapshots), `test_hyperliquid_balance_total_is_equity`.
 - **Wallet history of those accounts** (2026-12-16, commit `wallets: wallet history of unified Hyperliquid accounts
-  adds up to the account's equity`): the daily snapshot (00:07 UTC, the equity chart) took the open PnL off USDC while
+  adds up to the account's equity`; on the live bot since 2026-12-16 10:03 UTC in `freqtrade-fork-hedge:c794b24d5`; a dry
+  run never uses this): the daily snapshot (00:07 UTC, the equity chart) took the open PnL off USDC while
   the position margin already followed the mark price, so it was lost. USDC is
   now the equity less what the position rows show, as in `/balance`. The larger error on the live bot's chart was the hedge's
   legs, stored as not bot managed (fixed on `codeskraps-hedge`, HEDGE.md). Test
