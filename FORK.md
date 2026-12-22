@@ -57,6 +57,7 @@ Two branches, two images, decided 2026-12-14 (user's call): the hedge stays out 
 | - | Add or remove margin of isolated positions | Fork | Medium, done |
 | - | API memory leak: GC thresholds (upstream #13815, trade mode), `/historic_balance` reflection | Fork | Small, done |
 | - | Orders not found by their id: look in the open orders | Fork | Small, done |
+| - | Hyperliquid fills summed as decimals (a float sum left coins on the exchange) | Fork (upstream bug) | Small, done |
 | - | Balance: margin held by open orders, dry-run wallet history of unfilled trades | Fork | Small, done |
 | - | Balance of unified / portfolio margin Hyperliquid accounts | Fork | Small, done |
 | - | Trade count shows more trades than wins + losses | FreqDroid | Small |
@@ -689,6 +690,18 @@ the bot restarted.
 - Open orders only: `historicalOrders` keeps only the newest ~2,000 order events (the live bot's reached back ~20 hours),
   and the failure seen was on an open order. A closed order `orderStatus` does not find still fails as before.
 - `validate_poll_open_orders` checks both settings. Tests `tests/exchange/test_fetch_order_open_fallback.py`.
+
+## Hyperliquid fills summed as decimals
+
+Done (2026-12-22, commit `exchange: sum Hyperliquid fills as decimals`; not deployed yet). A bug in upstream's
+`Hyperliquid._adjust_hyperliquid_order` (upstream 7fea5ea24, "hyperliquid filled for partial orders"), no setting:
+Hyperliquid gives no average price, so Freqtrade fetches the order's fills, and if their sum is below ccxt's `filled`
+it takes the sum (for reduce-only orders capped by a smaller position). The sum was a float sum, so a complete order
+filled in parts could come out just below its size. On the live bot an add of 4.7 filled
+as 4.6 + 0.1 and was stored as 4.699999999999999; the trade held 7.9999..., its exit rounded that down to the
+0.1 step and sold 7.9 of the 8.0, and 0.1 stayed on the exchange untracked.
+- The fills are summed with `FtPrecise`, so 4.6 + 0.1 is 4.7 and only a genuinely smaller fill replaces `filled`.
+- Test: `test_hyperliquid_fetch_order` (an order of 4.7 filled as 4.6 + 0.1). A candidate for an upstream PR.
 
 ## Trade count vs wins and losses (FreqDroid)
 
