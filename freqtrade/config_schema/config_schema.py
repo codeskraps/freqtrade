@@ -939,6 +939,14 @@ class FtConfig(_ConfigModel):
             "again, up to this many times."
         ),
     )
+    stop_after_loop: bool = Field(
+        default=False,
+        description=(
+            "On SIGTERM (docker stop), finish the running bot iteration before exiting, so "
+            "everything it sent to the exchange is stored first. A second SIGTERM, or one "
+            "while the bot sleeps between iterations, stops it at once."
+        ),
+    )
     cancel_open_orders_on_exit: bool = Field(
         default=False, description="Cancel open orders when exiting."
     )

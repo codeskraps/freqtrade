@@ -12,10 +12,17 @@ def start_trading(args: dict[str, Any]) -> int:
     from freqtrade.util.delay_sigterm import delay_sigterm
     from freqtrade.worker import Worker
 
-    # Create and run worker
     worker = None
+
+    def term_handler(signum, frame):
+        # stop_after_loop (fork): hold the stop until the running iteration has finished
+        if worker is not None and worker.request_stop():
+            return
+        delay_sigterm.handler(signum, frame)
+
+    # Create and run worker
     try:
-        signal.signal(signal.SIGTERM, delay_sigterm.handler)
+        signal.signal(signal.SIGTERM, term_handler)
         worker = Worker(args)
         worker.run()
     finally:

@@ -30,6 +30,9 @@ class Worker:
 
         self._args = args
         self._config = config
+        # stop_after_loop (fork): a SIGTERM during an iteration is held until the iteration ends
+        self._stop_requested = False
+        self._idle = False
         self._init(False)
 
         self._heartbeat_msg: float = 0
@@ -69,6 +72,8 @@ class Worker:
         state = None
         while True:
             state = self._worker(old_state=state)
+            if self._stop_requested:
+                raise KeyboardInterrupt()
             if state == State.RELOAD_CONFIG:
                 self._reconfigure()
 
@@ -175,13 +180,41 @@ class Worker:
             f"last iteration took {time_passed:.2f} s."
             #  f"next: {next_iter}"
         )
-        self._sleep(sleep_duration)
+        self._idle_sleep(sleep_duration)
         return result
 
     @staticmethod
     def _sleep(sleep_duration: float) -> None:
         """Local sleep method - to improve testability"""
         time.sleep(sleep_duration)
+
+    def _idle_sleep(self, sleep_duration: float) -> None:
+        """
+        Sleep between iterations: the one place where a stop can interrupt the bot at once.
+        A stop held during the iteration (stop_after_loop) ends the bot here.
+        """
+        self._idle = True
+        try:
+            if self._stop_requested:
+                raise KeyboardInterrupt()
+            self._sleep(sleep_duration)
+        finally:
+            self._idle = False
+
+    def request_stop(self) -> bool:
+        """
+        Called by the SIGTERM handler (stop_after_loop, fork). Without the setting, while the
+        bot sleeps between iterations, or on a second SIGTERM, returns False: the caller stops
+        the bot at once. Otherwise the stop is held, so an order the exchange has accepted is
+        stored before the bot exits, and returns True.
+        """
+        if not (getattr(self, "_config", None) or {}).get("stop_after_loop", False):
+            return False
+        if self._idle or self._stop_requested:
+            return False
+        self._stop_requested = True
+        logger.info("SIGTERM received: stopping once the current iteration has finished.")
+        return True
 
     def _process_stopped(self) -> None:
         self.freqtrade.process_stopped()
@@ -191,7 +224,7 @@ class Worker:
             self.freqtrade.process()
         except TemporaryError as error:
             logger.warning(f"Error: {error}, retrying in {RETRY_TIMEOUT} seconds...")
-            time.sleep(RETRY_TIMEOUT)
+            self._idle_sleep(RETRY_TIMEOUT)
         except OperationalException:
             tb = traceback.format_exc()
             hint = "Issue `/start` if you think it is safe to restart."
