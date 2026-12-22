@@ -58,6 +58,7 @@ Two branches, two images, decided 2026-12-14 (user's call): the hedge stays out 
 | - | API memory leak: GC thresholds (upstream #13815, trade mode), `/historic_balance` reflection | Fork | Small, done |
 | - | Orders not found by their id: look in the open orders | Fork | Small, done |
 | - | Hyperliquid fills summed as decimals (a float sum left coins on the exchange) | Fork (upstream bug) | Small, done |
+| - | A container stop finishes the running iteration (an order sent but not stored left a position) | Fork | Small, done |
 | - | Balance: margin held by open orders, dry-run wallet history of unfilled trades | Fork | Small, done |
 | - | Balance of unified / portfolio margin Hyperliquid accounts | Fork | Small, done |
 | - | Trade count shows more trades than wins + losses | FreqDroid | Small |
@@ -702,6 +703,27 @@ as 4.6 + 0.1 and was stored as 4.699999999999999; the trade held 7.9999..., its 
 0.1 step and sold 7.9 of the 8.0, and 0.1 stayed on the exchange untracked.
 - The fills are summed with `FtPrecise`, so 4.6 + 0.1 is 4.7 and only a genuinely smaller fill replaces `filled`.
 - Test: `test_hyperliquid_fetch_order` (an order of 4.7 filled as 4.6 + 0.1). A candidate for an upstream PR.
+
+## A stop finishes the running iteration
+
+Done (2026-12-22, commit `worker: a SIGTERM waits for the running iteration (stop_after_loop)`; not deployed yet).
+Setting `"stop_after_loop": true`. Upstream turns SIGTERM (`docker stop`, `docker compose up --force-recreate`) into a
+`KeyboardInterrupt` raised wherever the main thread is, so a stop can land between the exchange accepting an order and
+the database storing it. On the live bot, a waiting first entry was moved (old order
+cancelled, a new buy placed) and the container was recreated seconds later: the new
+order was on Hyperliquid but not in the database. On start Freqtrade saw only the cancelled old order and laid a new
+one, and it never looks for exchange orders it does not know, so the stray order rested untracked and filled later,
+and when the trade exited it sold only its own half of the position. The rest stayed on the exchange untracked.
+- `start_trading`'s SIGTERM handler asks `Worker.request_stop()` first. With the setting on and the bot inside an
+  iteration, the stop is held (logged "SIGTERM received: stopping once the current iteration has finished.") and the
+  bot exits with the usual `KeyboardInterrupt` at the next sleep (`Worker._idle_sleep`, between iterations and in the
+  `TemporaryError` retry wait), or after the iteration in `Worker.run`.
+- Stops at once as before: the setting off, a SIGTERM while the bot sleeps between iterations, a second SIGTERM, or a
+  SIGTERM during start-up (no worker yet). Ctrl-C (SIGINT) is unchanged.
+- Docker kills the container after `stop_grace_period` anyway: the bots' compose files give 90 s, which an iteration
+  normally stays well under (start-up's pairlist scan runs before the worker loop, and a stop there exits at once).
+- Tests: `tests/freqtradebot/test_stop_after_loop.py` (including a real SIGTERM through `start_trading`). A candidate
+  for an upstream PR.
 
 ## Trade count vs wins and losses (FreqDroid)
 
