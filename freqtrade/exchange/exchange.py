@@ -286,6 +286,8 @@ class Exchange(LoggingMixin):
         self._ohlcv_partial_refresh = exchange_conf.get("ohlcv_partial_refresh", False)
         # Look for an order the exchange does not find by id in the open orders of all pairs
         self._fetch_order_open_fallback = exchange_conf.get("fetch_order_open_fallback", False)
+        # Dry-run: a limit order also fills when a candle since it was placed reached its price
+        self._dry_run_touch_fills = exchange_conf.get("dry_run_touch_fills", False)
 
         # Initialize ccxt objects
         ccxt_config = self._ccxt_config
@@ -1335,6 +1337,8 @@ class Exchange(LoggingMixin):
             dry_order[self._ft_has["stop_price_prop"]] = stop_price or dry_order["price"]
             # Workaround to avoid filling stoploss orders immediately
             dry_order["ft_order_type"] = "stoploss"
+        elif self._dry_run_touch_fills and ordertype == "limit":
+            dry_order["ft_touch_ref"] = self._dry_touch_ref(pair, now)
         orderbook: OrderBook | None = None
         if self.exchange_has("fetchL2OrderBook"):
             orderbook = self.fetch_l2_order_book(pair, 20)
@@ -1514,7 +1518,10 @@ class Exchange(LoggingMixin):
             and not order.get("ft_order_type")
         ):
             pair = order["symbol"]
-            if self._dry_is_price_crossed(pair, order["side"], order["price"], orderbook):
+            crossed = self._dry_is_price_crossed(pair, order["side"], order["price"], orderbook)
+            if not crossed and not immediate and self._dry_run_touch_fills:
+                crossed = self._dry_price_touched(order)
+            if crossed:
                 order.update(
                     {
                         "status": "closed",
@@ -1530,6 +1537,91 @@ class Exchange(LoggingMixin):
                 )
 
         return order
+
+    # Candles looked at per check: a check runs every loop, so this only has to reach back to
+    # the previous one (50 candles: over 4 hours at 5m).
+    _DRY_TOUCH_CANDLES = 50
+
+    def _dry_touch_candles(self, pair: str) -> dict[int, tuple[float, float]]:
+        """
+        High and low by candle open (ms) of the pair at the strategy timeframe, from what the
+        bot already holds: the cached candles, then the websocket's (which add the forming
+        candle). No exchange call. Empty without a timeframe or candles.
+        """
+        timeframe = self._config.get("timeframe")
+        if not timeframe:
+            return {}
+        candle_type = CandleType.get_default(self.trading_mode)
+        candles: dict[int, tuple[float, float]] = {}
+        df = self._klines.get((pair, timeframe, candle_type))
+        if df is not None and not df.empty:
+            tail = df.tail(self._DRY_TOUCH_CANDLES)
+            for date, high, low in zip(tail["date"], tail["high"], tail["low"], strict=True):
+                candles[dt_ts(date)] = (float(high), float(low))
+        if self._exchange_ws and (
+            (pair, timeframe, candle_type) in self._exchange_ws._klines_watching
+        ):
+            try:
+                ws_candles = self._exchange_ws.ohlcvs(pair, timeframe)
+            except Exception:
+                ws_candles = []
+            for c in ws_candles[-self._DRY_TOUCH_CANDLES :]:
+                candles[int(c[0])] = (float(c[2]), float(c[3]))
+        return candles
+
+    def _dry_touch_ref(self, pair: str, now: datetime) -> dict[str, float]:
+        """
+        Where a new dry-run limit order starts watching (dry_run_touch_fills): the open of the
+        candle it is placed in ("t"), and that candle's high and low so far ("h", "l") when the
+        websocket has it. Without them that candle is not looked at.
+        """
+        timeframe = self._config.get("timeframe")
+        if not timeframe:
+            return {}
+        start = dt_ts(timeframe_to_prev_date(timeframe, now))
+        ref: dict[str, float] = {"t": start}
+        forming = self._dry_touch_candles(pair).get(start)
+        if forming is not None:
+            ref["h"], ref["l"] = forming
+        return ref
+
+    def _dry_price_touched(self, order: CcxtOrder) -> bool:
+        """
+        dry_run_touch_fills: True when the price reached the dry-run limit order since it was
+        placed, as a resting order on the exchange fills on any trade at its price, not only
+        when the bot happens to look. A buy fills when a later candle's low is at or below its
+        price, or when the candle it was placed in has since made a new low at or below it (a
+        sell the same with highs). An order with no reference (rebuilt from the database after
+        a restart) watches from the candle after the one it was placed in.
+        """
+        timeframe = self._config.get("timeframe")
+        ref = order.get("ft_touch_ref")
+        if ref is None:
+            ts = order.get("timestamp")
+            if not ts or not timeframe:
+                return False
+            ref = {"t": dt_ts(timeframe_to_prev_date(timeframe, dt_from_ts(ts)))}
+        if "t" not in ref:
+            return False
+        limit = order["price"]
+        buy = order["side"] == "buy"
+        for start, (high, low) in self._dry_touch_candles(order["symbol"]).items():
+            if start < ref["t"]:
+                continue
+            if start == ref["t"]:
+                if "l" not in ref:
+                    continue
+                # Only a new extreme since the order went in counts.
+                hit = (
+                    (low < ref["l"] and low <= limit)
+                    if buy
+                    else (high > ref["h"] and high >= limit)
+                )
+            else:
+                hit = low <= limit if buy else high >= limit
+            if hit:
+                return True
+        return False
 
     def fetch_dry_run_order(self, order_id: str) -> CcxtOrder:
         """

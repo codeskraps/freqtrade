@@ -335,6 +335,14 @@ class ExchangeConfig(_ConfigModel):
             "orders of all pairs before retrying. Only for exchanges that support it."
         ),
     )
+    dry_run_touch_fills: bool = Field(
+        default=False,
+        description=(
+            "Dry-run: a limit order also fills when a candle since it was placed reached "
+            "its price (from the candles the bot already holds), not only when the order "
+            "book crosses it at the moment the bot checks."
+        ),
+    )
     use_public_trades: bool = Field(
         default=False,
         description=(
