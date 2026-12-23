@@ -61,6 +61,7 @@ Two branches, two images, decided 2026-12-14 (user's call): the hedge stays out 
 | - | A container stop finishes the running iteration (an order sent but not stored left a position) | Fork | Small, done |
 | - | Balance: margin held by open orders, dry-run wallet history of unfilled trades | Fork | Small, done |
 | - | Balance of unified / portfolio margin Hyperliquid accounts | Fork | Small, done |
+| - | Dry run: limit orders fill on a price touch between checks | Fork | Small, done |
 | - | Trade count shows more trades than wins + losses | FreqDroid | Small |
 | - | Spot and perps in one bot | Dropped | - |
 | - | Per-pair margin mode | Dropped (all isolated is fine) | - |
@@ -724,6 +725,28 @@ and when the trade exited it sold only its own half of the position. The rest st
   normally stays well under (start-up's pairlist scan runs before the worker loop, and a stop there exits at once).
 - Tests: `tests/freqtradebot/test_stop_after_loop.py` (including a real SIGTERM through `start_trading`). A candidate
   for an upstream PR.
+
+## Dry run: limit orders fill on a price touch
+
+Done (2026-12-23, commit `exchange: dry-run limit orders fill on a candle touch (dry_run_touch_fills)`; not deployed
+yet). Setting `exchange.dry_run_touch_fills` (default false). Stock Freqtrade fills a dry-run limit order only when the
+order book crosses it at the moment the bot checks (`_dry_is_price_crossed`), so a dip between two checks is missed.
+On sats (2026-12-23) XYZ-NBIS's first entry rested at 91.464 from 11:57 to 14:47; the price was under it on and off
+from 14:30 to 14:38 (low 90.76) and sats checked at 14:30:29, 14:32:27, 14:36:46 and 14:40:20 (about 100 resting
+orders, each book fetched in turn), each time with the ask above. A resting live order fills on such a dip and backtests
+fill on the candle's low, so the dry run filled less than both.
+- `create_dry_run_order` stores on a plain limit order `ft_touch_ref`: the open of the candle it is placed in and, when
+  the websocket has it, that candle's high and low so far (`Exchange._dry_touch_ref`).
+- `check_dry_limit_order_filled` (not the immediate check at creation, not stoplosses): when the book does not cross,
+  `Exchange._dry_price_touched` looks at the pair's candles at the strategy timeframe that the bot already holds
+  (`_klines`, then the websocket's, which add the forming candle; the last 50): a buy fills on a later candle's low at
+  or below its price, or on a new low at or below it in the candle it was placed in (sells with highs). The fill is at
+  the limit price with the maker fee, as a resting order. An order rebuilt from the database (a restart) has no
+  reference and watches from the next candle.
+- No exchange calls. The fill is found at the next check, so its time is when the bot sees it, not when the price
+  touched; the forming candle comes only from a pair the websocket watches (otherwise a touch counts once its candle
+  is closed and cached). A stale websocket candle at placement could let an earlier low count: not seen, not guarded.
+- Tests: `tests/exchange/test_dry_run_touch_fills.py`. Docs: `configuration.md` (exchange table).
 
 ## Trade count vs wins and losses (FreqDroid)
 
