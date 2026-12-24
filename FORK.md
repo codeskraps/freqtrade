@@ -703,8 +703,9 @@ filled in parts could come out just below its size. On the live bot an add of 4.
 as 4.6 + 0.1 and was stored as 4.699999999999999; the trade held 7.9999..., its exit rounded that down to the
 0.1 step and sold 7.9 of the 8.0, and 0.1 stayed on the exchange untracked.
 - The fills are summed with `FtPrecise`, so 4.6 + 0.1 is 4.7 and only a genuinely smaller fill replaces `filled`.
-- Test: `test_hyperliquid_fetch_order` (an order of 4.7 filled as 4.6 + 0.1). Next upstream PR: local
-  branch `pr/hyperliquid-fill-sum`, cut from upstream/develop `98b7264b6`.
+- `remaining` is calculated the same way (4.7 - 4.6 is 0.1; added 2026-12-24 after the upstream review, not deployed yet).
+- Test: `test_hyperliquid_fetch_order` (an order of 4.7 filled as 4.6 + 0.1). Upstream:
+  freqtrade/freqtrade#13851, open (branch `pr/hyperliquid-fill-sum`).
 
 ## A stop finishes the running iteration
 

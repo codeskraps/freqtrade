@@ -13,7 +13,7 @@ reflection), #13838 (dry-run wallet history, item 1).
 | # | Change | Type | State |
 |---|---|---|---|
 | 1 | Dry-run wallet history loses unfilled entries | Bug | #13838, merged 2026-12-24 |
-| 2 | Hyperliquid: partial fills summed as floats leave a remainder behind | Bug | Branch prepared, next PR |
+| 2 | Hyperliquid: partial fills summed as floats leave a remainder behind | Bug | #13851, open |
 | 3 | Futures `/balance` leaves out margin held by open orders | Bug | #13850, open |
 | 4 | SIGTERM can lose an order that was just placed | Bug | Needs a decision on the approach |
 | 5 | Backtest: an add filled at the candle's low counts for an exit at its open | Bug | Not fixed in the fork |
@@ -30,12 +30,12 @@ reflection), #13838 (dry-run wallet history, item 1).
 **1. Dry-run wallet history loses unfilled entries** (#13838, merged)
 Each entry order that has not filled yet lowers the recorded total by its stake. `/balance` already handles this.
 
-**2. Hyperliquid: partial fills summed as floats**
+**2. Hyperliquid: partial fills summed as floats** (#13851)
 - `_adjust_hyperliquid_order` adds up the fills as floats. An order of 4.7 filled as 4.6 + 0.1 is stored as
   4.699999999999999.
 - The exit amount is then rounded down a step, so a small position stays on the exchange that the bot no longer
   tracks. This happened on a live bot.
-- Fix: sum with `FtPrecise`. It changes a few lines, plus a test case. Branch: `codeskraps/freqtrade`, `hyperliquid-fill-sum`.
+- Fix: sum with `FtPrecise`. It changes a few lines, plus a test case.
 
 **3. Futures `/balance` leaves out margin held by open orders** (#13850)
 - The stake currency counts only `free`, and positions are added on top. Margin held by unfilled orders is in neither.
@@ -113,7 +113,7 @@ on the trades table. We don't use it ourselves yet, so it is low priority.
 
 ## Possible way of working
 
-1. **Bugs 2 and 3** (3 is open as #13850): small, separate PRs. Could two or three be open at the same time?
+1. **Bugs 2 and 3:** small, separate PRs, both open (#13851, #13850).
 2. **Items 4, 5 and 7:** a short answer on the approach first, then a PR.
 3. **Items 9 to 11:** one issue each, and no PR until the design is agreed.
 4. **Items 12 to 17:** a yes or no is enough. Whatever doesn't fit stays in the fork.
