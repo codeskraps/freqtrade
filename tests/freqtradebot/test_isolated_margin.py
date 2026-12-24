@@ -364,5 +364,13 @@ def test_backtest_margin_moves_liquidation(mocker, default_conf_usdt, fee):
         assert trade.liquidation_price < liq_before
         assert backtesting.wallets.get_free("USDT") == pytest.approx(free_before - 40.0)
         assert backtesting.strategy.adjust_isolated_margin.call_args.kwargs["current_rate"] == 10
+
+        # An add that filled below open in this candle: the rate is its price, not open
+        trade = backtesting._enter_trade(
+            "ETH/USDT:USDT", row, "long", 60, trade, requested_rate=9.9, requested_stake=60
+        )
+        assert trade.nr_of_successful_entries == 2
+        backtesting._check_isolated_margin_for_candle(trade, tuple(row), row[0])
+        assert backtesting.strategy.adjust_isolated_margin.call_args.kwargs["current_rate"] == 9.9
     finally:
         Backtesting.cleanup()

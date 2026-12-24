@@ -119,6 +119,25 @@ def test_take_profits_rest_once_there_is_a_position(default_conf, fee, mocker) -
     assert backtesting.canceled_exit_orders == 0
 
 
+def test_take_profits_after_an_entry_below_the_open(default_conf, fee, mocker) -> None:
+    """The entry fills after the candle's open, so the callback sees its price, not open."""
+    backtesting = _backtesting(default_conf, fee, mocker)
+    calls = _exit_orders(mocker, backtesting, _halves)
+    backtesting.strategy.custom_entry_price = MagicMock(return_value=1.96)
+    row = _row(4, 2.0, 2.05, 1.95)
+    trade = _open_trade(backtesting, row)
+
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
+    assert trade.nr_of_successful_entries == 1
+    assert calls.call_args.kwargs["current_rate"] == 1.96
+    assert calls.call_args.kwargs["current_profit"] == trade.calc_profit_ratio(1.96)
+
+    # Next candle: open again
+    row = _row(5, 2.0, 2.1, 1.95)
+    backtesting._resting_orders_for_candle(trade, row, _time(row))
+    assert calls.call_args.kwargs["current_rate"] == 2.0
+
+
 def test_take_profits_fill_in_turn_and_the_last_closes(default_conf, fee, mocker) -> None:
     backtesting = _backtesting(default_conf, fee, mocker)
     _exit_orders(mocker, backtesting, _halves)

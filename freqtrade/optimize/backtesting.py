@@ -748,10 +748,10 @@ class Backtesting:
         self, trade: LocalTrade, row: tuple, current_time: datetime
     ) -> None:
         """
-        The strategy's adjust_isolated_margin at the candle's open, before the candle's
-        exit and liquidation checks.
+        The strategy's adjust_isolated_margin at the candle's open (or at the entry price, if an
+        entry filled later in this candle), before the candle's exit and liquidation checks.
         """
-        current_rate: float = row[OPEN_IDX]
+        current_rate = self._get_current_rate(row, trade, current_time)
         amount = self.strategy._adjust_isolated_margin_internal(
             trade=trade,  # type: ignore[arg-type]
             current_time=current_time,
@@ -1784,11 +1784,12 @@ class Backtesting:
         """Make the trade's open resting exit orders match resting_exit_orders, as live does."""
         if not trade.has_open_position:
             return
+        current_rate = self._get_current_rate(row, trade, current_time)
         orders = strategy_safe_wrapper(self.strategy.resting_exit_orders, default_retval=None)(
             trade=trade,  # type: ignore[arg-type]
             current_time=current_time,
-            current_rate=row[OPEN_IDX],
-            current_profit=trade.calc_profit_ratio(row[OPEN_IDX]),
+            current_rate=current_rate,
+            current_profit=trade.calc_profit_ratio(current_rate),
         )
         if orders is None:
             return
