@@ -1,0 +1,119 @@
+# Changes we could send to Freqtrade
+
+These changes run in a fork based on 2026.11. Most came from running a strategy with many resting limit orders and
+position adjustments on Hyperliquid futures. Bugs were checked against `develop` at `1d01198bf` (2026-12-24).
+
+Prepared with AI help (Claude), as was the code.
+
+**Merged so far:** #13812 (`can_short`), #13815 (GC thresholds), #13818 (backtest slowdown), #13837 (wallet history
+reflection), #13838 (dry-run wallet history, item 1).
+
+## Overview
+
+| # | Change | Type | State |
+|---|---|---|---|
+| 1 | Dry-run wallet history loses unfilled entries | Bug | #13838, merged 2026-12-24 |
+| 2 | Hyperliquid: partial fills summed as floats leave a remainder behind | Bug | Branch prepared, next PR |
+| 3 | Futures `/balance` leaves out margin held by open orders | Bug | #13850, open |
+| 4 | SIGTERM can lose an order that was just placed | Bug | Needs a decision on the approach |
+| 5 | Backtest: an add filled at the candle's low counts for an exit at its open | Bug | Not fixed in the fork |
+| 6 | Hyperliquid unified accounts: balance and wallet history are off | Bug | Builds on 3 |
+| 7 | Minimum stake falls below the exchange minimum after rounding | Bug or setting | Branch needs a rebase |
+| 8 | Candle refresh downloads the full history each time | Improvement | Needs new measurements |
+| 9 | Several position adjustments per backtest candle | Feature | Discuss first |
+| 10 | Several resting orders per trade | Feature, large | Discuss first (#10074) |
+| 11 | Add or remove margin on isolated positions | Feature | Discuss first |
+| 12-17 | Opinionated changes | Setting or opt-in | May not fit upstream |
+
+## Bugs
+
+**1. Dry-run wallet history loses unfilled entries** (#13838, merged)
+Each entry order that has not filled yet lowers the recorded total by its stake. `/balance` already handles this.
+
+**2. Hyperliquid: partial fills summed as floats**
+- `_adjust_hyperliquid_order` adds up the fills as floats. An order of 4.7 filled as 4.6 + 0.1 is stored as
+  4.699999999999999.
+- The exit amount is then rounded down a step, so a small position stays on the exchange that the bot no longer
+  tracks. This happened on a live bot.
+- Fix: sum with `FtPrecise`. It changes a few lines, plus a test case. Branch: `codeskraps/freqtrade`, `hyperliquid-fill-sum`.
+
+**3. Futures `/balance` leaves out margin held by open orders** (#13850)
+- The stake currency counts only `free`, and positions are added on top. Margin held by unfilled orders is in neither.
+- Example: 700 free, 200 held by orders, 100 in a position. The stake currency shows 700 instead of 900.
+- Fix: add the part of `used` that positions don't explain. The result is never lower than today's.
+
+**4. SIGTERM can lose an order that was just placed**
+- `docker stop` raises `KeyboardInterrupt` wherever the bot is. If that is between the exchange accepting an order and
+  the database storing it, the bot never learns about the order. This happened on a live bot: the order filled later
+  and left an untracked position.
+- Fork: the bot finishes the running iteration first, and a second SIGTERM stops it at once. This is behind a setting,
+  `stop_after_loop`.
+- To decide: should this be the default? Docker kills a container after 10 seconds unless configured otherwise, and an
+  iteration can take longer.
+
+**5. Backtest: an add filled at the candle's low counts for an exit at its open**
+- `_check_trade_exit` runs the position adjustment first. If the add fills inside the candle, the exit check at the
+  candle's open already sees the lower average price.
+- Example: entry at 2.1, the next candle opens at 2.0 and dips to 1.45, and an add three times the
+  size fills at 1.5. `custom_exit` is then called at 2.0 with a 23% profit.
+- Not fixed in the fork. A fix would change existing backtest results, so it needs the maintainers' view first.
+
+**6. Hyperliquid unified and portfolio margin accounts**
+- `free` is buying power there and can include credit against other coins, so `/balance` can show more than the account
+  is worth. The daily wallet history also misses the open profit of positions.
+- Fix: use the account's total equity and subtract what the position rows already show.
+- Checked on a live account, not reproduced in a test on `develop`.
+
+## General improvements
+
+**7. Minimum stake falls below the exchange minimum after rounding**
+- On `develop`, a pair at 790 USDC with a 0.01 amount step and a 10 USDC minimum gets a minimum stake of 10.50. The
+  amount is cut to 0.01, so the order is worth 7.90 and the exchange refuses it.
+- Fork: round the minimum up to the next amount step, behind `min_stake_round_to_step`.
+- To decide: a setting, or simply the correct behaviour?
+
+**8. Candle refresh downloads the full history each time**
+- A cached pair is refreshed with the exchange's full candle limit, which is 5,000 on Hyperliquid. Only the last few
+  candles are new.
+- By our reading of Hyperliquid's docs, such a request weighs about 100 of the 1,200 allowed per minute. ccxt counts it
+  as 4, so its rate limiter does not slow it down enough.
+- Fork: request only the missing candles, behind `ohlcv_partial_refresh`. The peak went from an estimated 2,600 per
+  minute to a measured 604, and the 429 errors after startup were
+  gone in the first 20 minutes we checked.
+- Caveat: our config overrode ccxt's `rateLimit` (see #13457), so this needs measuring again with ccxt's defaults. Part
+  of the fix may belong in ccxt.
+
+## Features to discuss first
+
+**9. Several position adjustments per backtest candle** (`backtest_adjustments_per_candle`, default 1)
+Backtesting adjusts a trade once per candle, while live can do it several times. This is a documented limitation. The
+setting lets a ladder of adds fill at every level the candle reaches. Item 5 should be settled first.
+
+**10. Several resting orders per trade** (related to #10074)
+- Two optional callbacks return the full list of entry or take-profit orders that should rest on a trade. The bot
+  places and cancels only the differences, live and in backtesting.
+- Why: a ladder that rests on the exchange catches fast moves that a bot loop misses.
+- This is the largest change: about 2,600 lines with tests and docs, and a new column on the orders table. It would
+  need splitting up, and agreement on the callbacks before any PR.
+
+**11. Add or remove margin on isolated positions** (`adjust_isolated_margin` callback)
+Lets a strategy move the liquidation price of an open position, or free unused margin. About 730 lines and a new column
+on the trades table. We don't use it ourselves yet, so it is low priority.
+
+## Opinionated: may not fit upstream
+
+| # | Change | Why we made it | Why upstream may not want it |
+|---|---|---|---|
+| 12 | `graceful_pause`: while paused, adds keep running and unfilled first entries are cancelled | We pause to wind down, and open trades still need their planned adds | #11539 chose the opposite on purpose: paused trades can only shrink, and existing orders stay |
+| 13 | `stoploss = None`: trades without a stop | `-0.99` shows a stop that isn't real and raises the minimum stake reserve from 1.05x to 1.5x | #2226 declined it: a large negative value already does the job, and it may encourage risky setups |
+| 14 | `open_date_from_fill`: a trade's age starts at its first fill | Our limit entries can wait for hours, which distorts ROI times and durations | Changes what `open_date` means |
+| 15 | `dry_run_touch_fills`: dry-run limit orders fill when a candle touches the price | Dry run missed fills that the live bot and backtests got | Optimistic: a touch does not guarantee a real fill |
+| 16 | `poll_open_orders` and `fetch_order_open_fallback`: read all open orders in one call, and look there when an order isn't found by its id | One request per order is too much with 100 resting orders. Hyperliquid once failed to find an open order by id, which blocked an exit | Hyperliquid only, and mostly useful together with 10 |
+| 17 | `api_meter`: logs API rate-limit use each minute | Needed to find the cause of 429 errors | A diagnostic tool with Hyperliquid's costs written into the code |
+
+## Possible way of working
+
+1. **Bugs 2 and 3** (3 is open as #13850): small, separate PRs. Could two or three be open at the same time?
+2. **Items 4, 5 and 7:** a short answer on the approach first, then a PR.
+3. **Items 9 to 11:** one issue each, and no PR until the design is agreed.
+4. **Items 12 to 17:** a yes or no is enough. Whatever doesn't fit stays in the fork.

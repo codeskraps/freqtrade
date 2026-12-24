@@ -703,7 +703,8 @@ filled in parts could come out just below its size. On the live bot an add of 4.
 as 4.6 + 0.1 and was stored as 4.699999999999999; the trade held 7.9999..., its exit rounded that down to the
 0.1 step and sold 7.9 of the 8.0, and 0.1 stayed on the exchange untracked.
 - The fills are summed with `FtPrecise`, so 4.6 + 0.1 is 4.7 and only a genuinely smaller fill replaces `filled`.
-- Test: `test_hyperliquid_fetch_order` (an order of 4.7 filled as 4.6 + 0.1). A candidate for an upstream PR.
+- Test: `test_hyperliquid_fetch_order` (an order of 4.7 filled as 4.6 + 0.1). Next upstream PR: local
+  branch `pr/hyperliquid-fill-sum`, cut from upstream/develop `98b7264b6`.
 
 ## A stop finishes the running iteration
 
@@ -760,8 +761,9 @@ FreqDroid should show W/L/open from it.
 Done (2026-12-14, commits `wallets: wallet history counts unfilled dry-run positions at their collateral` and
 `rpc: futures balance counts the margin held by open orders`; deployed to sats and the live bot 2026-12-14
 10:05/10:17 UTC in `f54b40a6a`). Two ways the shown balance was too low with resting
-ladders. Upstream has the same code in both places: upstream candidates (local branches
-`pr/dry-wallet-history-unfilled`, `pr/balance-order-margin`, cut from upstream/develop).
+ladders. Upstream has the same code in both places. The wallet history fix was merged upstream 2026-12-24
+(freqtrade/freqtrade#13838, merge `98b7264b6` on `develop`); the balance fix is open as freqtrade/freqtrade#13850
+(branch `pr/balance-order-margin`).
 - **Futures `/balance`** (FreqUI balance panel, bot comparison "Balance", the starting-capital %): the stake currency
   counted only `free`, and positions add their collateral + PnL. Margin the exchange holds for open, unfilled
   orders was in neither. For example, with a total of 4,000 and a hold of 1,000 (resting entries,
