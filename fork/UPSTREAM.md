@@ -15,8 +15,8 @@ reflection), #13838 (dry-run wallet history, item 1).
 | 1 | Dry-run wallet history loses unfilled entries | Bug | #13838, merged 2026-12-24 |
 | 2 | Hyperliquid: partial fills summed as floats leave a remainder behind | Bug | #13851, open |
 | 3 | Futures `/balance` leaves out margin held by open orders | Bug | #13850, open |
-| 4 | SIGTERM can lose an order that was just placed | Bug | Needs a decision on the approach |
-| 5 | Backtest: an add filled at the candle's low counts for an exit at its open | Bug | Not fixed in the fork |
+| 4 | SIGTERM can lose an order that was just placed | Bug | Issue #13854, PR #13855, open |
+| 5 | Backtest: an entry filled within a candle can be sold at that candle's open | Bug | Not fixed in the fork |
 | 6 | Hyperliquid unified accounts: balance and wallet history are off | Bug | Builds on 3 |
 | 7 | Minimum stake falls below the exchange minimum after rounding | Bug or setting | Branch needs a rebase |
 | 8 | Candle refresh downloads the full history each time | Improvement | Needs new measurements |
@@ -42,7 +42,7 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
 - Example: 700 free, 200 held by orders, 100 in a position. The stake currency shows 700 instead of 900.
 - Fix: add the part of `used` that positions don't explain. The result is never lower than today's.
 
-**4. SIGTERM can lose an order that was just placed**
+**4. SIGTERM can lose an order that was just placed** (#13854, #13855)
 - `docker stop` raises `KeyboardInterrupt` wherever the bot is. If that is between the exchange accepting an order and
   the database storing it, the bot never learns about the order. This happened on a live bot: the order filled later
   and left an untracked position.
@@ -51,11 +51,12 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
 - To decide: should this be the default? Docker kills a container after 10 seconds unless configured otherwise, and an
   iteration can take longer.
 
-**5. Backtest: an add filled at the candle's low counts for an exit at its open**
-- `_check_trade_exit` runs the position adjustment first. If the add fills inside the candle, the exit check at the
-  candle's open already sees the lower average price.
-- Example: entry at 2.1, the next candle opens at 2.0 and dips to 1.45, and an add three times the
-  size fills at 1.5. `custom_exit` is then called at 2.0 with a 23% profit.
+**5. Backtest: an entry filled within a candle can be sold at that candle's open**
+- After a limit entry (or an add) fills below the open, `custom_exit` is still checked at the same candle's open. The
+  trade then sells at a price from before it bought.
+- Reproduced on `develop` with a short strategy (`fork/evidence/backtest-lookahead/`), BTC/USDT 1h, October and
+  November 2026: 33 of 38 exits were in the candle that filled the entry, and in 23 of them the price did not get back
+  to the sell price in that hour. None with `--timeframe-detail 1m`.
 - Not fixed in the fork. A fix would change existing backtest results, so it needs the maintainers' view first.
 
 **6. Hyperliquid unified and portfolio margin accounts**

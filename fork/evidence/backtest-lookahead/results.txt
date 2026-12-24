@@ -1,0 +1,8 @@
+develop 98b7264b67, BTC/USDT binance spot 1h, 20261001-20261201
+final          trades   39 profit      3.69 USDT  exits by custom_exit 38, of which at the time of their last fill: 33
+   e.g. [('buy', 83091.48, 1791378000000), ('sell', 83491.97, 1791378000000)] 0.28 % 2026-10-01 01:00:00+00:00 2026-10-07 13:00:00+00:00
+final_1m       trades   23 profit    -21.08 USDT  exits by custom_exit 22, of which at the time of their last fill: 0
+final_fix      trades    7 profit    -26.68 USDT  exits by custom_exit 6, of which at the time of their last fill: 0
+fix_LimitEntry trades    7 profit    -26.68 USDT  exits by custom_exit 6, of which at the time of their last fill: 0
+same-candle exits 33 | price came back to the sell price after the buy: 10 | never came back in that hour: 23
+(0.026134566172388185, Timestamp('2026-11-05 15:00:00+0000', tz='UTC'), {'open': 78288.28, 'high': 78288.28, 'low': 75568.0, 'close': 76029.79}, 76113.57, Timestamp('2026-11-05 15:46:00+0000', tz='UTC'), 76294.36, 78288.28, 0.026516820362110814)
