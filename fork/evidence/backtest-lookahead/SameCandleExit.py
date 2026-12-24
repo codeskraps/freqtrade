@@ -16,9 +16,9 @@ class SameCandleExit(IStrategy):
     def populate_exit_trend(self, dataframe, metadata):
         return dataframe
 
-    def custom_entry_price(self, pair, trade, current_time, proposed_rate, entry_tag, side, **kwargs):
+    def custom_entry_price(self, proposed_rate, **kwargs):
         return proposed_rate * 0.995
 
-    def custom_exit(self, pair, trade, current_time, current_rate, current_profit, **kwargs):
+    def custom_exit(self, trade, current_rate, **kwargs):
         if current_rate > trade.open_rate * 1.004:
             return "profit"
