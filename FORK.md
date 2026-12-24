@@ -62,6 +62,7 @@ Two branches, two images, decided 2026-12-14 (user's call): the hedge stays out 
 | - | Balance: margin held by open orders, dry-run wallet history of unfilled trades | Fork | Small, done |
 | - | Balance of unified / portfolio margin Hyperliquid accounts | Fork | Small, done |
 | - | Dry run: limit orders fill on a price touch between checks | Fork | Small, done |
+| - | Backtest: no exit at the open of a candle whose entry filled after it | Fork (upstream bug) | Small, done |
 | - | Trade count shows more trades than wins + losses | FreqDroid | Small |
 | - | Spot and perps in one bot | Dropped | - |
 | - | Per-pair margin mode | Dropped (all isolated is fine) | - |
@@ -292,7 +293,8 @@ adjustment entry fills within the candle, `adjust_trade_position` is called agai
 (`Backtesting._adjust_again_within_candle`, called from `_check_trade_exit`). The further adjustments run **after**
 the candle's exit checks: the exit at the candle's open must not see fills from its low. A first version ran them
 before the exit check and turned LadderFlip's 32% into 68%, nearly all from trades that filled a whole ladder on a
-wick and exited at the same candle's open (PUMP 2026-08-22 05:10). Stock keeps that bias for its one adjustment.
+wick and exited at the same candle's open (PUMP 2026-08-22 05:10). Stock keeps that bias for its one adjustment
+(fixed 2026-12-24, "Backtest: exits after an entry within the candle").
 Only for strategies whose adds rest at their own levels; one that adds on every call would add N times at one price.
 Tests in `tests/optimize/test_backtest_adjustments_per_candle.py`.
 
@@ -749,6 +751,25 @@ fill on the candle's low, so the dry run filled less than both.
   touched; the forming candle comes only from a pair the websocket watches (otherwise a touch counts once its candle
   is closed and cached). A stale websocket candle at placement could let an earlier low count: not seen, not guarded.
 - Tests: `tests/exchange/test_dry_run_touch_fills.py`. Docs: `configuration.md` (exchange table).
+
+## Backtest: exits after an entry within the candle
+
+Done (2026-12-24, commits `optimize: don't exit at open after an entry filled within the candle` and `optimize: margin
+and resting exit callbacks see the entry price in its candle`). An upstream bug, no setting; backtesting only, so there
+is nothing to deploy to the bots. A limit entry or add below the open (above, for shorts) fills after the candle opened,
+but the exit checks of that candle still ran at its open, so a trade could sell at a price from before its entry.
+- `Backtesting._get_current_rate`: the open, or the worst price of the entries that filled in this candle if that is
+  worse for an exit. Used by exit signals, `custom_exit`, `adjust_trade_position` and, in the fork's second commit,
+  `adjust_isolated_margin` and `resting_exit_orders`. Fills of resting entry orders already counted from the next
+  candle on.
+- LadderFlip: its target exits avoid this since 2026-12-09 (`_closed_after_last_fill` in the strategy); the same-candle
+  `cetp_exit` cases (68 of 18,385 trades in the corrected LFX_base, -$527) did not. Stored backtests are not re-run and keep that part.
+- Left: ROI exits, and resting take-profits placed in the candle a stock entry filled in, can still use a high from
+  before the entry.
+- Upstream: issue freqtrade/freqtrade#13856, PR #13857, open (branch `pr/backtest-fill-rate`). When it is merged, drop
+  the first commit only; the second needs `_get_current_rate` or its upstream name.
+- Tests: `test_backtest_detail.py` (tc60-62), `test_backtesting_adjust_position.py`,
+  `test_backtest_resting_exit_orders.py`, `test_isolated_margin.py`.
 
 ## Trade count vs wins and losses (FreqDroid)
 

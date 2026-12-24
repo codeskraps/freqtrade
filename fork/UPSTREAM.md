@@ -16,7 +16,7 @@ reflection), #13838 (dry-run wallet history, item 1).
 | 2 | Hyperliquid: partial fills summed as floats leave a remainder behind | Bug | #13851, open |
 | 3 | Futures `/balance` leaves out margin held by open orders | Bug | #13850, open |
 | 4 | SIGTERM can lose an order that was just placed | Bug | Issue #13854, PR #13855, open |
-| 5 | Backtest: an entry filled within a candle can be sold at that candle's open | Bug | Not fixed in the fork |
+| 5 | Backtest: an entry filled within a candle can be sold at that candle's open | Bug | Issue #13856, PR #13857, open |
 | 6 | Hyperliquid unified accounts: balance and wallet history are off | Bug | Builds on 3 |
 | 7 | Minimum stake falls below the exchange minimum after rounding | Bug or setting | Branch needs a rebase |
 | 8 | Candle refresh downloads the full history each time | Improvement | Needs new measurements |
@@ -51,13 +51,14 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
 - To decide: should this be the default? Docker kills a container after 10 seconds unless configured otherwise, and an
   iteration can take longer.
 
-**5. Backtest: an entry filled within a candle can be sold at that candle's open**
+**5. Backtest: an entry filled within a candle can be sold at that candle's open** (#13856, #13857)
 - After a limit entry (or an add) fills below the open, `custom_exit` is still checked at the same candle's open. The
   trade then sells at a price from before it bought.
 - Reproduced on `develop` with a short strategy (`fork/evidence/backtest-lookahead/`), BTC/USDT 1h, October and
   November 2026: 33 of 38 exits were in the candle that filled the entry, and in 23 of them the price did not get back
   to the sell price in that hour. None with `--timeframe-detail 1m`.
-- Not fixed in the fork. A fix would change existing backtest results, so it needs the maintainers' view first.
+- PR: use the entry price instead of the open in the candle the entry fills. ROI exits have a
+  smaller version of it when an order fills in a later candle than it was placed in (4 cases, not in the PR).
 
 **6. Hyperliquid unified and portfolio margin accounts**
 - `free` is buying power there and can include credit against other coins, so `/balance` can show more than the account
