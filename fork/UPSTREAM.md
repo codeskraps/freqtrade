@@ -6,14 +6,14 @@ position adjustments on Hyperliquid futures. Bugs were checked against `develop`
 Prepared with AI help (Claude), as was the code.
 
 **Merged so far:** #13812 (`can_short`), #13815 (GC thresholds), #13818 (backtest slowdown), #13837 (wallet history
-reflection), #13838 (dry-run wallet history, item 1).
+reflection), #13838 (dry-run wallet history, item 1), #13851 (Hyperliquid partial fills, item 2).
 
 ## Overview
 
 | # | Change | Type | State |
 |---|---|---|---|
 | 1 | Dry-run wallet history loses unfilled entries | Bug | #13838, merged 2026-12-24 |
-| 2 | Hyperliquid: partial fills summed as floats leave a remainder behind | Bug | #13851, open |
+| 2 | Hyperliquid: partial fills summed as floats leave a remainder behind | Bug | #13851, merged 2026-12-25 |
 | 3 | Futures `/balance` leaves out margin held by open orders | Bug | #13850, open |
 | 4 | SIGTERM can lose an order that was just placed | Bug | Issue #13854, PR #13855, open |
 | 5 | Backtest: an entry filled within a candle can be sold at that candle's open | Bug | Issue #13856, PR #13857, open |
@@ -30,7 +30,7 @@ reflection), #13838 (dry-run wallet history, item 1).
 **1. Dry-run wallet history loses unfilled entries** (#13838, merged)
 Each entry order that has not filled yet lowers the recorded total by its stake. `/balance` already handles this.
 
-**2. Hyperliquid: partial fills summed as floats** (#13851)
+**2. Hyperliquid: partial fills summed as floats** (#13851, merged)
 - `_adjust_hyperliquid_order` adds up the fills as floats. An order of 4.7 filled as 4.6 + 0.1 is stored as
   4.699999999999999.
 - The exit amount is then rounded down a step, so a small position stays on the exchange that the bot no longer
@@ -97,6 +97,15 @@ setting lets a ladder of adds fill at every level the candle reaches. Item 5 sho
 - Why: a ladder that rests on the exchange catches fast moves that a bot loop misses.
 - This is the largest change: about 2,600 lines with tests and docs, and a new column on the orders table. It would
   need splitting up, and agreement on the callbacks before any PR.
+- Later (noted 2026-12-27): once #13850 and #13855 are settled, post one short comment on #10074, in our own words.
+  The issue is still a discussion with nothing implemented. Say what the two callbacks look like, what we learned, and
+  ask whether this direction would be considered. Don't offer the code yet.
+  - Learned: polling each order runs into API rate limits, resting orders hold margin from placement, and only the
+    changed orders should be replaced.
+  - The entry side has run live since 2026-12-10. The take-profit side has only been used in research strategies, so
+    don't call it proven live.
+  - The take-profit side would also cover much of #7499 (take profit on the exchange): mention it in the same comment,
+    don't post there too.
 
 **11. Add or remove margin on isolated positions** (`adjust_isolated_margin` callback)
 Lets a strategy move the liquidation price of an open position, or free unused margin. About 730 lines and a new column
@@ -115,7 +124,7 @@ on the trades table. We don't use it ourselves yet, so it is low priority.
 
 ## Possible way of working
 
-1. **Bugs 2 and 3:** small, separate PRs, both open (#13851, #13850).
+1. **Bugs 2 and 3:** small, separate PRs: #13851 is merged, #13850 is open.
 2. **Items 4, 5 and 7:** a short answer on the approach first, then a PR.
 3. **Items 9 to 11:** one issue each, and no PR until the design is agreed.
 4. **Items 12 to 17:** a yes or no is enough. Whatever doesn't fit stays in the fork.
