@@ -171,8 +171,8 @@ value of the smallest amount on the step worth the usual minimum (cost limit x r
 entry is covered because its kept stake is re-validated at the new price. Tests in `tests/exchange/test_exchange.py`
 (`*_round_to_step*`). With it on, LadderFlip's `_exchange_min` can go; its +10% buffer is then Freqtrade's 5%
 `amount_reserve_percent`, at the order's own price. Deployed to sats 2026-12-09, the live bot 2026-12-10.
-- **Reworked 2026-12-28** (commit `exchange: round the minimum stake for entries only (min_stake_round_to_step)`; not
-  deployed as of 2026-12-28), same setting, the version prepared for upstream (branch `pr/min-stake-rounding`, there
+- **Reworked 2026-12-28** (commit `exchange: round the minimum stake for entries only (min_stake_round_to_step)`;
+  deployed to sats and the live bot 2026-12-28), same setting, the version prepared for upstream (branch `pr/min-stake-rounding`, there
   without a setting; [fork/UPSTREAM.md](fork/UPSTREAM.md) item 7). Replaces the description above where they differ:
   - Only entries are rounded (`get_min_pair_stake_amount(..., for_entry=True)`: first entries, adds, resting and
     replaced orders). The checks on what is left of a position use the plain minimum: with the rounded one, a rest of
@@ -720,7 +720,7 @@ filled in parts could come out just below its size. On the live bot an add of 4.
 as 4.6 + 0.1 and was stored as 4.699999999999999; the trade held 7.9999..., its exit rounded that down to the
 0.1 step and sold 7.9 of the 8.0, and 0.1 stayed on the exchange untracked.
 - The fills are summed with `FtPrecise`, so 4.6 + 0.1 is 4.7 and only a genuinely smaller fill replaces `filled`.
-- `remaining` is calculated the same way (4.7 - 4.6 is 0.1; added 2026-12-24 after the upstream review; not deployed as of 2026-12-28).
+- `remaining` is calculated the same way (4.7 - 4.6 is 0.1; added 2026-12-24 after the upstream review; deployed to sats and the live bot 2026-12-28).
 - Test: `test_hyperliquid_fetch_order` (an order of 4.7 filled as 4.6 + 0.1). Upstream:
   merged 2026-12-25 (freqtrade/freqtrade#13851, merge `0de5aca47` on `develop`).
 
