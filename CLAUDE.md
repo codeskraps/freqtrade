@@ -14,7 +14,7 @@ there as `bots:<path>`. The strategy is `bots:user_data/strategies/ladder_flip.p
 |---|---|---|
 | `origin` | private git server | the fork; push here |
 | `upstream` | `https://github.com/freqtrade/freqtrade.git` | fetch tags and releases only (push URL is `DISABLED`) |
-| `github` | `https://github.com/codeskraps/freqtrade.git` (public GitHub fork) | branches for upstream pull requests only |
+| `github` | `https://github.com/codeskraps/freqtrade.git` (public GitHub fork) | the public copy of `codeskraps`, and the branches of upstream pull requests |
 
 - Branch **`codeskraps`**, based on an upstream release **tag** (now `2026.11`), not on `develop`. It is a short stack
   of commits: the fork setup (FORK.md, this file, `fork/`), then **one commit per feature**.
@@ -28,6 +28,9 @@ there as `bots:<path>`. The strategy is `bots:user_data/strategies/ladder_flip.p
   `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash <base tag>` (no interactive editor here). After any rewrite of
   `codeskraps`, `fork/sync-hedge.sh`, then `git push --force-with-lease origin codeskraps codeskraps-hedge`. A fix
   to a hedge commit: the same on `codeskraps-hedge` with `--autosquash codeskraps`. Never force-push without `--with-lease`.
+- `codeskraps` is public on GitHub since 2026-12-28 (`codeskraps-hedge` isn't). After a push to `origin`, push it there too,
+  with the HTTPS command below and `codeskraps` as the branch. Nothing private goes in its files or commit messages:
+  no server addresses, account figures or keys. Server steps belong in the bots repo.
 - Commit identity is `dev@codeskraps.com`, set by the git config. No Claude attribution lines.
 - Commit messages: `<area>: <what>`, e.g. `freqtradebot: graceful pause keeps adds running (graceful_pause)`.
 - Upstream PRs: one local branch `pr/<name>` per change, cut from `upstream/develop`, upstream commit style

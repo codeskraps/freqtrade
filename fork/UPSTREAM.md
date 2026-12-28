@@ -6,7 +6,8 @@ position adjustments on Hyperliquid futures. Bugs were checked against `develop`
 Prepared with AI help (Claude), as was the code.
 
 **Merged so far:** #13812 (`can_short`), #13815 (GC thresholds), #13818 (backtest slowdown), #13837 (wallet history
-reflection), #13838 (dry-run wallet history, item 1), #13851 (Hyperliquid partial fills, item 2).
+reflection), #13838 (dry-run wallet history, item 1), #13851 (Hyperliquid partial fills, item 2), #13855 (stop while placing an order,
+item 4).
 
 ## Overview
 
@@ -15,7 +16,7 @@ reflection), #13838 (dry-run wallet history, item 1), #13851 (Hyperliquid partia
 | 1 | Dry-run wallet history loses unfilled entries | Bug | #13838, merged 2026-12-24 |
 | 2 | Hyperliquid: partial fills summed as floats leave a remainder behind | Bug | #13851, merged 2026-12-25 |
 | 3 | Futures `/balance` leaves out margin held by open orders | Bug | #13850, open |
-| 4 | SIGTERM can lose an order that was just placed | Bug | Issue #13854, PR #13855, open |
+| 4 | SIGTERM can lose an order that was just placed | Bug | #13855, merged 2026-12-28 |
 | 5 | Backtest: an entry filled within a candle can be sold at that candle's open | Bug | Issue #13856, PR #13857, open |
 | 6 | Hyperliquid unified accounts: balance and wallet history are off | Bug | Builds on 3 |
 | 7 | Minimum stake falls below the exchange minimum after rounding | Bug or setting | Branch needs a rebase |
@@ -42,14 +43,13 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
 - Example: 700 free, 200 held by orders, 100 in a position. The stake currency shows 700 instead of 900.
 - Fix: add the part of `used` that positions don't explain. The result is never lower than today's.
 
-**4. SIGTERM can lose an order that was just placed** (#13854, #13855)
+**4. SIGTERM can lose an order that was just placed** (#13854, #13855, merged)
 - `docker stop` raises `KeyboardInterrupt` wherever the bot is. If that is between the exchange accepting an order and
   the database storing it, the bot never learns about the order. This happened on a live bot: the order filled later
   and left an untracked position.
 - Fork: the bot finishes the running iteration first, and a second SIGTERM stops it at once. This is behind a setting,
   `stop_after_loop`.
-- To decide: should this be the default? Docker kills a container after 10 seconds unless configured otherwise, and an
-  iteration can take longer.
+- Merged in another form: the stop is held only while an order is being placed and saved, with no setting.
 
 **5. Backtest: an entry filled within a candle can be sold at that candle's open** (#13856, #13857)
 - After a limit entry (or an add) fills below the open, `custom_exit` is still checked at the same candle's open. The

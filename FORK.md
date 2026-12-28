@@ -69,24 +69,25 @@ Two branches, two images, decided 2026-12-14 (user's call): the hedge stays out 
 
 ## How the fork is run
 
-- Repo: `origin` (private; GitHub is `upstream`). Branch `codeskraps`
-  off the release tag.
+- Repo: `origin` (private git server), with a public copy of `codeskraps` on GitHub (codeskraps/freqtrade) since
+  2026-12-28. Freqtrade itself is `upstream`. Branch `codeskraps` off the release tag.
 - One commit per feature, each behind a config setting that defaults to normal Freqtrade behaviour. Each monthly
   release is then a rebase of a short list of commits onto the new tag.
 - Image: `fork/Dockerfile`, `FROM freqtradeorg/freqtrade:<tag>` with the patched `freqtrade/` package copied
   over the stock one, so the dependencies stay the official ones. Built on the server itself (`fork/deploy-sats.sh`:
   only a copy layer), or `fork/build.sh --amd64` here.
 - Deploy: `bots:deploy/sats/docker-compose.yml` runs `freqtrade-fork:latest` (since 2026-12-09);
-  the live bot's compose file still uses `freqtradeorg/freqtrade:stable`. Each feature goes to the sats
+  the live bot runs the fork since 2026-12-10, as `freqtrade-fork-hedge:latest` since 2026-12-14. Each feature goes to the sats
   dry run first, the live bot after, and the live bot only when the user says so.
 - Tests: Freqtrade's own test suite: `fork/test.sh` in the local venv, `fork/test.sh --docker` in the official image
   plus the test tools of `requirements-dev.txt`. Each feature adds tests next to the ones it changes.
-- Upstream: items 1, 2 and 3 are general enough to offer as pull requests later. Every one accepted is a commit
-  less to carry.
+- Upstream: [fork/UPSTREAM.md](fork/UPSTREAM.md) lists what was offered as pull requests, what was merged and what is
+  left. Every one accepted is a commit less to carry.
 
 ## 1. Graceful stop
 
-Done (2026-12-09, commit `freqtradebot: graceful pause keeps adds running (graceful_pause)`), not deployed. Setting
+Done (2026-12-09, commit `freqtradebot: graceful pause keeps adds running (graceful_pause)`;
+deployed to sats 2026-12-09, the live bot 2026-12-10). Setting
 `"graceful_pause": true`. While paused, `check_and_call_adjust_trade_position` lets adds through, and `process()` calls
 `cancel_unfilled_entries()` after `manage_open_orders()` each loop: it cancels (reason `PAUSED`) the entry orders of
 trades with no filled entry, so those trades are deleted. The `/pause` reply says so. Tests:
@@ -169,7 +170,7 @@ value of the smallest amount on the step worth the usual minimum (cost limit x r
 `stake / price` cannot truncate a step down. Every min-stake caller gets it, backtests too, and a repriced resting
 entry is covered because its kept stake is re-validated at the new price. Tests in `tests/exchange/test_exchange.py`
 (`*_round_to_step*`). With it on, LadderFlip's `_exchange_min` can go; its +10% buffer is then Freqtrade's 5%
-`amount_reserve_percent`, at the order's own price. Not deployed yet.
+`amount_reserve_percent`, at the order's own price. Deployed to sats 2026-12-09, the live bot 2026-12-10.
 
 **3b, `stoploss = None`: done** (2026-12-09, commit `strategy: allow stoploss = None`). No config setting: the
 strategy opts in by setting `stoploss = None`, every numeric stoploss behaves as before. A trade without a stop has
@@ -177,7 +178,8 @@ strategy opts in by setting `stoploss = None`, every numeric stoploss behaves as
 backtest), `custom_stoploss` on stopless trades (shorts included), the stop re-applied after entry fills (it would have
 put a stop at the entry price, since `stop_loss_pct` defaults to 0.0), the minimum stake, startup re-initialisation
 (clears the old placeholder stops of open trades), `stoploss_on_exchange` refused, API / Telegram / reports. Tests in
-`tests/strategy/test_stoploss_none.py`, docs in `docs/stoploss.md` ("No Stop Loss"). Not deployed yet.
+`tests/strategy/test_stoploss_none.py`, docs in `docs/stoploss.md` ("No Stop Loss"). Deployed to sats
+2026-12-09, the live bot 2026-12-10.
 
 **LadderFlip after 3a + 3b** (bots repo, once the fork image with both runs on sats): `stoploss = None` instead of
 -0.99, drop `NO_STOPLOSS_RESERVE` / `_drop_stoploss_reserve` and `_exchange_min`, set
@@ -564,7 +566,7 @@ Done (2026-12-09, commit `rpc: shorts follow the strategy's can_short`). On futu
 and a force entry with side short opened one, past the strategy. Now `short_allowed` is false for such a strategy
 (webserver mode, with no bot, keeps the trading-mode check), a short force entry is refused, and Telegram's `/help`
 lists `/forceshort` only when the strategy can short. No setting: stock behaviour here is a bug, and a good first
-upstream pull request. Tests in `tests/rpc/test_rpc_can_short.py`. Not deployed yet.
+upstream pull request. Tests in `tests/rpc/test_rpc_can_short.py`. Deployed to sats 2026-12-09, the live bot 2026-12-10.
 
 Merged upstream 2026-12-12 (freqtrade/freqtrade#13812, merge `bd06b0c96` on `develop`), in a reviewed form that
 differs from the fork commit:
@@ -697,7 +699,7 @@ the bot restarted.
 
 ## Hyperliquid fills summed as decimals
 
-Done (2026-12-22, commit `exchange: sum Hyperliquid fills as decimals`; not deployed yet). A bug in upstream's
+Done (2026-12-22, commit `exchange: sum Hyperliquid fills as decimals`; deployed to sats and the live bot 2026-12-22). A bug in upstream's
 `Hyperliquid._adjust_hyperliquid_order` (upstream 7fea5ea24, "hyperliquid filled for partial orders"), no setting:
 Hyperliquid gives no average price, so Freqtrade fetches the order's fills, and if their sum is below ccxt's `filled`
 it takes the sum (for reduce-only orders capped by a smaller position). The sum was a float sum, so a complete order
@@ -705,13 +707,14 @@ filled in parts could come out just below its size. On the live bot an add of 4.
 as 4.6 + 0.1 and was stored as 4.699999999999999; the trade held 7.9999..., its exit rounded that down to the
 0.1 step and sold 7.9 of the 8.0, and 0.1 stayed on the exchange untracked.
 - The fills are summed with `FtPrecise`, so 4.6 + 0.1 is 4.7 and only a genuinely smaller fill replaces `filled`.
-- `remaining` is calculated the same way (4.7 - 4.6 is 0.1; added 2026-12-24 after the upstream review, not deployed yet).
+- `remaining` is calculated the same way (4.7 - 4.6 is 0.1; added 2026-12-24 after the upstream review; not deployed as of 2026-12-28).
 - Test: `test_hyperliquid_fetch_order` (an order of 4.7 filled as 4.6 + 0.1). Upstream:
-  freqtrade/freqtrade#13851, open (branch `pr/hyperliquid-fill-sum`).
+  merged 2026-12-25 (freqtrade/freqtrade#13851, merge `0de5aca47` on `develop`).
 
 ## A stop finishes the running iteration
 
-Done (2026-12-22, commit `worker: a SIGTERM waits for the running iteration (stop_after_loop)`; not deployed yet).
+Done (2026-12-22, commit `worker: a SIGTERM waits for the running iteration (stop_after_loop)`; deployed to sats and
+the live bot 2026-12-22).
 Setting `"stop_after_loop": true`. Upstream turns SIGTERM (`docker stop`, `docker compose up --force-recreate`) into a
 `KeyboardInterrupt` raised wherever the main thread is, so a stop can land between the exchange accepting an order and
 the database storing it. On the live bot, a waiting first entry was moved (old order
@@ -727,13 +730,17 @@ and when the trade exited it sold only its own half of the position. The rest st
   SIGTERM during start-up (no worker yet). Ctrl-C (SIGINT) is unchanged.
 - Docker kills the container after `stop_grace_period` anyway: the bots' compose files give 90 s, which an iteration
   normally stays well under (start-up's pairlist scan runs before the worker loop, and a stop there exits at once).
-- Tests: `tests/freqtradebot/test_stop_after_loop.py` (including a real SIGTERM through `start_trading`). A candidate
-  for an upstream PR.
+- Tests: `tests/freqtradebot/test_stop_after_loop.py` (including a real SIGTERM through `start_trading`).
+- Upstream: the bug was fixed another way (freqtrade/freqtrade#13855, merged 2026-12-28, merge `1f56aaaae` on `develop`;
+  issue #13854). A SIGTERM is held only while an order is being placed and saved (`util/delay_sigterm.py`, around entries,
+  exits and stoploss orders), always, with no setting; the rest of the iteration is still interrupted. When a release has
+  it, decide whether the fork's `stop_after_loop` still adds enough to keep. If it goes, take the setting out of the
+  bots' configs too.
 
 ## Dry run: limit orders fill on a price touch
 
-Done (2026-12-23, commit `exchange: dry-run limit orders fill on a candle touch (dry_run_touch_fills)`; not deployed
-yet). Setting `exchange.dry_run_touch_fills` (default false). Stock Freqtrade fills a dry-run limit order only when the
+Done (2026-12-23, commit `exchange: dry-run limit orders fill on a candle touch (dry_run_touch_fills)`; deployed
+to sats 2026-12-23, no use for a live bot). Setting `exchange.dry_run_touch_fills` (default false). Stock Freqtrade fills a dry-run limit order only when the
 order book crosses it at the moment the bot checks (`_dry_is_price_crossed`), so a dip between two checks is missed.
 On sats (2026-12-23) XYZ-NBIS's first entry rested at 91.464 from 11:57 to 14:47; the price was under it on and off
 from 14:30 to 14:38 (low 90.76) and sats checked at 14:30:29, 14:32:27, 14:36:46 and 14:40:20 (about 100 resting
