@@ -19,7 +19,7 @@ item 4).
 | 4 | SIGTERM can lose an order that was just placed | Bug | #13855, merged 2026-12-28 |
 | 5 | Backtest: an entry filled within a candle can be sold at that candle's open | Bug | Issue #13856, PR #13857, open |
 | 6 | Hyperliquid unified accounts: balance and wallet history are off | Bug | Builds on 3 |
-| 7 | Minimum stake falls below the exchange minimum after rounding | Bug or setting | Branch ready, issue first |
+| 7 | Minimum stake falls below the exchange minimum after rounding | Bug | #13871, open |
 | 8 | Candle refresh downloads the full history each time | Improvement | Needs new measurements |
 | 9 | Several position adjustments per backtest candle | Feature | Discuss first |
 | 10 | Several resting orders per trade | Feature, large | Discuss first (#10074) |
@@ -74,7 +74,7 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
 
 ## General improvements
 
-**7. Minimum stake falls below the exchange minimum after rounding**
+**7. Minimum stake falls below the exchange minimum after rounding** (#13871)
 - On `develop`, a pair at 790 USDC with a 0.01 amount step and a 10 USDC minimum gets a minimum stake of 10.50. The
   amount is cut to 0.01, so the order is worth 7.90 and the exchange refuses it.
 - The 1.5x stoploss reserve doesn't cover it either: 15 USDC is also cut to 0.01.
@@ -82,8 +82,10 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
   value of the smallest amount that reaches the exchange's minimum. No setting. Checks on existing positions stay as
   they are. In backtesting, a replaced order is checked at its new rate, as live does.
 - Fork: the same, behind `min_stake_round_to_step`.
-- Next: an issue first. To decide there: always on, or a setting? Stakes that would need more than 30% are skipped, so
-  backtests with small stakes can change.
+- PR opened 2026-12-28 without an issue. It asks whether always on is fine, or a setting is preferred. Stakes that would
+  need more than 30% are skipped, so backtests with small stakes can change.
+- Not in the PR (mentioned there): the "Min Stake" column of `list-pairs` still shows the plain minimum.
+- Related: #10026 (closed), a Binance stake at the minimum that was cut to an amount of 0.
 
 **8. Candle refresh downloads the full history each time**
 - A cached pair is refreshed with the exchange's full candle limit, which is 5,000 on Hyperliquid. Only the last few
@@ -135,7 +137,8 @@ on the trades table. We don't use it ourselves yet, so it is low priority.
 
 ## Possible way of working
 
-1. **Bugs 2 and 3:** small, separate PRs: #13851 is merged, #13850 is open.
-2. **Items 4, 5 and 7:** a short answer on the approach first, then a PR.
+1. **Bugs (items 1 to 7):** small, separate PRs, without an issue for the same change: xmatthias doesn't want both, as it
+   splits the comments over two places. The finding, the checks and the fix go in the PR description.
+2. **Open now:** #13850, #13857 and #13871.
 3. **Items 9 to 11:** one issue each, and no PR until the design is agreed.
 4. **Items 12 to 17:** a yes or no is enough. Whatever doesn't fit stays in the fork.
