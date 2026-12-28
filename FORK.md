@@ -184,6 +184,10 @@ entry is covered because its kept stake is re-validated at the new price. Tests 
   - Backtesting: a replaced order (`adjust_order_price`) is checked against the minimum at its new rate, not at the
     candle's open, and raised by at most 30%, as live.
   - A strategy that wraps `get_min_pair_stake_amount` has to pass `for_entry` on (`**kwargs`).
+  - Hyperopt with the setting on crashed (`'NoneType' object has no attribute 'precisionMode'`): it removes the ccxt
+    objects before its workers start. Found by the CI of #13871, fixed 2026-12-28 in the same commit (`Exchange` keeps
+    the precision mode from startup). Not in the images deployed that day; live, dry run and plain backtests keep the
+    ccxt objects, so they don't need it.
 
 **3b, `stoploss = None`: done** (2026-12-09, commit `strategy: allow stoploss = None`). No config setting: the
 strategy opts in by setting `stoploss = None`, every numeric stoploss behaves as before. A trade without a stop has

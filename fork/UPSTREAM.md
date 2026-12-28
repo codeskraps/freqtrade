@@ -84,6 +84,8 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
 - Fork: the same, behind `min_stake_round_to_step`.
 - PR opened 2026-12-28 without an issue. It asks whether always on is fine, or a setting is preferred. Stakes that would
   need more than 30% are skipped, so backtests with small stakes can change.
+- The first CI run failed: hyperopt removes the ccxt objects, and the new minimum read the precision mode from them. Fixed
+  with a second commit the same day. Before a PR, also run the backtesting and hyperopt steps of upstream's `ci.yml`.
 - Not in the PR (mentioned there): the "Min Stake" column of `list-pairs` still shows the plain minimum.
 - Related: #10026 (closed), a Binance stake at the minimum that was cut to an amount of 0.
 
