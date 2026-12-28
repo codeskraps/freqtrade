@@ -41,7 +41,13 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
 **3. Futures `/balance` leaves out margin held by open orders** (#13850)
 - The stake currency counts only `free`, and positions are added on top. Margin held by unfilled orders is in neither.
 - Example: 700 free, 200 held by orders, 100 in a position. The stake currency shows 700 instead of 900.
-- Fix: add the part of `used` that positions don't explain. The result is never lower than today's.
+- PR: the coin's total less the position collateral, in a helper the wallet history shares. The first version added the
+  part of `used` that positions don't explain, but exchanges calculate `used` differently, or don't report it.
+- Collateral is now calculated at the entry price: some exchanges report it at mark price, which hid the open profit.
+  This also changes new wallet history entries.
+- The bot's own balance adds only the unfilled part of a trade's first entry, so waiting adds don't show up as profit.
+- In cross margin, a proxy coin (BNFCR) still uses `free`, as its total doesn't contain the other coins.
+- Tested live on Hyperliquid only. The fork still runs the first version.
 
 **4. SIGTERM can lose an order that was just placed** (#13854, #13855, merged)
 - `docker stop` raises `KeyboardInterrupt` wherever the bot is. If that is between the exchange accepting an order and
