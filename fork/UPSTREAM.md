@@ -19,7 +19,7 @@ item 4).
 | 4 | SIGTERM can lose an order that was just placed | Bug | #13855, merged 2026-12-28 |
 | 5 | Backtest: an entry filled within a candle can be sold at that candle's open | Bug | Issue #13856, PR #13857, open |
 | 6 | Hyperliquid unified accounts: balance and wallet history are off | Bug | Builds on 3 |
-| 7 | Minimum stake falls below the exchange minimum after rounding | Bug or setting | Branch needs a rebase |
+| 7 | Minimum stake falls below the exchange minimum after rounding | Bug or setting | Branch ready, issue first |
 | 8 | Candle refresh downloads the full history each time | Improvement | Needs new measurements |
 | 9 | Several position adjustments per backtest candle | Feature | Discuss first |
 | 10 | Several resting orders per trade | Feature, large | Discuss first (#10074) |
@@ -77,8 +77,13 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
 **7. Minimum stake falls below the exchange minimum after rounding**
 - On `develop`, a pair at 790 USDC with a 0.01 amount step and a 10 USDC minimum gets a minimum stake of 10.50. The
   amount is cut to 0.01, so the order is worth 7.90 and the exchange refuses it.
-- Fork: round the minimum up to the next amount step, behind `min_stake_round_to_step`.
-- To decide: a setting, or simply the correct behaviour?
+- The 1.5x stoploss reserve doesn't cover it either: 15 USDC is also cut to 0.01.
+- Fix (branch `pr/min-stake-rounding`, rebased on `develop` 2026-12-28): the minimum stake of entries is at least the
+  value of the smallest amount that reaches the exchange's minimum. No setting. Checks on existing positions stay as
+  they are. In backtesting, a replaced order is checked at its new rate, as live does.
+- Fork: the same, behind `min_stake_round_to_step`.
+- Next: an issue first. To decide there: always on, or a setting? Stakes that would need more than 30% are skipped, so
+  backtests with small stakes can change.
 
 **8. Candle refresh downloads the full history each time**
 - A cached pair is refreshed with the exchange's full candle limit, which is 5,000 on Hyperliquid. Only the last few
