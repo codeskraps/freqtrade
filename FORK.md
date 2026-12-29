@@ -790,8 +790,11 @@ but the exit checks of that candle still ran at its open, so a trade could sell 
   `cetp_exit` cases (68 of 18,385 trades in the corrected LFX_base, -$527) did not. Stored backtests are not re-run and keep that part.
 - Left: ROI exits, and resting take-profits placed in the candle a stock entry filled in, can still use a high from
   before the entry.
-- Upstream: issue freqtrade/freqtrade#13856, PR #13857, open (branch `pr/backtest-fill-rate`). When it is merged, drop
-  the first commit only; the second needs `_get_current_rate` or its upstream name.
+- Upstream: issue freqtrade/freqtrade#13856, PR #13857, merged 2026-12-29 (merge `c6e9dea47` on `develop`). At the
+  first release that contains it, drop the first commit only; the second needs `_get_current_rate` (same name upstream).
+- Different upstream: open orders are recognised by `order.ft_is_open`, and the order of a position adjustment is also
+  proposed at `_get_current_rate` (`_enter_trade`), not at the open. The fork still proposes it at the open, so an add in
+  the candle of an entry can get another price after the move: compare a LadderFlip backtest before and after.
 - Tests: `test_backtest_detail.py` (tc60-62), `test_backtesting_adjust_position.py`,
   `test_backtest_resting_exit_orders.py`, `test_isolated_margin.py`.
 

@@ -7,7 +7,7 @@ Prepared with AI help (Claude), as was the code.
 
 **Merged so far:** #13812 (`can_short`), #13815 (GC thresholds), #13818 (backtest slowdown), #13837 (wallet history
 reflection), #13838 (dry-run wallet history, item 1), #13851 (Hyperliquid partial fills, item 2), #13855 (stop while placing an order,
-item 4).
+item 4), #13857 (backtest exits after an entry within the candle, item 5).
 
 ## Overview
 
@@ -17,7 +17,7 @@ item 4).
 | 2 | Hyperliquid: partial fills summed as floats leave a remainder behind | Bug | #13851, merged 2026-12-25 |
 | 3 | Futures `/balance` leaves out margin held by open orders | Bug | #13850, open |
 | 4 | SIGTERM can lose an order that was just placed | Bug | #13855, merged 2026-12-28 |
-| 5 | Backtest: an entry filled within a candle can be sold at that candle's open | Bug | Issue #13856, PR #13857, open |
+| 5 | Backtest: an entry filled within a candle can be sold at that candle's open | Bug | #13857, merged 2026-12-29 |
 | 6 | Hyperliquid unified accounts: balance and wallet history are off | Bug | Builds on 3 |
 | 7 | Minimum stake falls below the exchange minimum after rounding | Bug | #13871, open |
 | 8 | Candle refresh downloads the full history each time | Improvement | Needs new measurements |
@@ -46,6 +46,7 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
 - Collateral is now calculated at the entry price: some exchanges report it at mark price, which hid the open profit.
   This also changes new wallet history entries.
 - The bot's own balance adds only the unfilled part of a trade's first entry, so waiting adds don't show up as profit.
+- 2026-12-29: the code is fine for xmatthias. He wants to run it on a live account before merging.
 - In cross margin, a proxy coin (BNFCR) still uses `free`, as its total doesn't contain the other coins.
 - Tested live on Hyperliquid only. The fork still runs the first version.
 
@@ -57,7 +58,7 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
   `stop_after_loop`.
 - Merged in another form: the stop is held only while an order is being placed and saved, with no setting.
 
-**5. Backtest: an entry filled within a candle can be sold at that candle's open** (#13856, #13857)
+**5. Backtest: an entry filled within a candle can be sold at that candle's open** (#13856, #13857, merged)
 - After a limit entry (or an add) fills below the open, `custom_exit` is still checked at the same candle's open. The
   trade then sells at a price from before it bought.
 - Reproduced on `develop` with a short strategy (`fork/evidence/backtest-lookahead/`), BTC/USDT 1h, October and
@@ -65,6 +66,7 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
   to the sell price in that hour. None with `--timeframe-detail 1m`.
 - PR: use the entry price instead of the open in the candle the entry fills. ROI exits have a
   smaller version of it when an order fills in a later candle than it was placed in (4 cases, not in the PR).
+- Before merging, xmatthias also made position adjustments propose their order at that entry price.
 
 **6. Hyperliquid unified and portfolio margin accounts**
 - `free` is buying power there and can include credit against other coins, so `/balance` can show more than the account
@@ -141,6 +143,6 @@ on the trades table. We don't use it ourselves yet, so it is low priority.
 
 1. **Bugs (items 1 to 7):** small, separate PRs, without an issue for the same change: xmatthias doesn't want both, as it
    splits the comments over two places. The finding, the checks and the fix go in the PR description.
-2. **Open now:** #13850, #13857 and #13871.
+2. **Open now:** #13850 and #13871.
 3. **Items 9 to 11:** one issue each, and no PR until the design is agreed.
 4. **Items 12 to 17:** a yes or no is enough. Whatever doesn't fit stays in the fork.
