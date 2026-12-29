@@ -37,6 +37,9 @@ there as `bots:<path>`. The strategy is `bots:user_data/strategies/ladder_flip.p
   (`fix: ...`, `feat: ...`), pushed to `github`. Push over HTTPS as `codeskraps`: `GH_TOKEN=$(gh auth token --user codeskraps) git -c credential.helper=
   -c 'credential.helper=!f(){ echo username=codeskraps; echo "password=$GH_TOKEN"; }; f' push github
   pr/<name>:<branch>`. PR descriptions are the user's own words (upstream rule), stating AI use.
+- Before the first push of a `pr/*` branch to `github`, run `/freqtrade_pre_pr`; before pushing review fixes,
+  `/freqtrade_pre_pr delta` (a personal skill, not in this repo). It runs upstream's CI steps and fresh reviewers, and
+  helps with the description.
 - Items 1-3 of FORK.md may go upstream as pull requests, so write them in upstream's style (below) and keep each
   commit self-contained (code + tests + docs).
 
