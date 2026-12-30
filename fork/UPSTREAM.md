@@ -20,7 +20,7 @@ item 4), #13857 (backtest exits after an entry within the candle, item 5), #1387
 | 5 | Backtest: an entry filled within a candle can be sold at that candle's open | Bug | #13857, merged 2026-12-29 |
 | 6 | Hyperliquid unified accounts: balance and wallet history are off | Bug | Builds on 3 |
 | 7 | Minimum stake falls below the exchange minimum after rounding | Bug | #13871, merged 2026-12-29 |
-| 8 | Candle refresh downloads the full history each time | Improvement | Not proposed: no 429s with ccxt's defaults |
+| 8 | Hyperliquid: the first candle download runs into the rate limit | Bug | Confirmed on `develop`, fix to be chosen |
 | 9 | Several position adjustments per backtest candle | Feature | Discuss first |
 | 10 | Several resting orders per trade | Feature, large | Discuss first (#10074) |
 | 11 | Add or remove margin on isolated positions | Feature | Discuss first |
@@ -92,20 +92,20 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
 - Not in the PR (mentioned there): the "Min Stake" column of `list-pairs` still shows the plain minimum.
 - Related: #10026 (closed), a Binance stake at the minimum that was cut to an amount of 0.
 
-**8. Candle refresh downloads the full history each time**
-- A cached pair is refreshed with the exchange's full candle limit, which is 5,000 on Hyperliquid. Only the last few
-  candles are new.
-- Fork: request only the missing candles, behind `ohlcv_partial_refresh`.
-- **Not proposed for now.** Measured 2026-12-30 with ccxt's default `rateLimit` and public data, 25 pairs, 5m candles: 25
-  full refreshes took 6.2 s, 25 small ones 5.0 s, and neither got a 429. Most of that time is ccxt's own throttling. It
-  was one short run, so more pairs or a sustained load could still differ.
-- The weight of about 100 per full refresh, given here before, is not confirmed. Hyperliquid's docs give 20 plus an extra
-  weight per 60 candles, without saying how much. ccxt counts 4, a value its maintainers tuned with live tests.
-- The 429 errors that stopped with the fork's version came from a setup that isn't stock: the websocket was off and our
-  config overrode ccxt's `rateLimit` (see #13457). Stock takes these candles from the websocket and uses REST as a fallback.
-- Not for ccxt either: a higher cost per request would slow the refresh down, and a pull request for it was closed
-  unmerged (ccxt/ccxt#29454).
-- To reopen it: logs of a stock bot with default settings that gets 429s on candles.
+**8. Hyperliquid: the first candle download runs into the rate limit**
+- At startup every pair and timeframe is downloaded with the exchange's full candle limit, 5,000 on Hyperliquid. With many
+  of them this uses up the limit per minute, and the retries fail too until the next full minute.
+- Measured 2026-12-30 with `develop` at `45cee843e`, ccxt 4.5.94 and its default `rateLimit`, 30 pairs on 5m, 1h and 1d (90
+  downloads): 206 429 errors, 10 downloads given up, 67 s. With at most 1,000 candles (1d: 200): no errors, 27 s.
+- In our tests the errors started after about 155,000 candles in a clock minute, some 31 requests of 5,000. ccxt counts
+  a candle request as 4 whatever its size, so its rate limiter lets this through. Hyperliquid's docs give 20 plus an
+  extra weight per 60 candles, without saying how much.
+- Workaround without code: `exchange._ft_has_params` with `ohlcv_candle_limit_per_timeframe`.
+- Possible fixes: a lower candle limit for Hyperliquid (it also caps `startup_candle_count`), or a cost in ccxt that
+  depends on the number of candles (no errors, but a slower start). An earlier ccxt pull request for a higher fixed cost was
+  closed unmerged (ccxt/ccxt#29454).
+- Refreshing a cached pair also asks for the full limit. That alone was no problem in a test: 25 full refreshes got no 429s and
+  took 6.2 s, 25 small ones 5.0 s. The fork asks only for the missing candles, behind `ohlcv_partial_refresh`.
 
 ## Features to discuss first
 
