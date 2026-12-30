@@ -7,7 +7,7 @@ Prepared with AI help (Claude), as was the code.
 
 **Merged so far:** #13812 (`can_short`), #13815 (GC thresholds), #13818 (backtest slowdown), #13837 (wallet history
 reflection), #13838 (dry-run wallet history, item 1), #13851 (Hyperliquid partial fills, item 2), #13855 (stop while placing an order,
-item 4), #13857 (backtest exits after an entry within the candle, item 5).
+item 4), #13857 (backtest exits after an entry within the candle, item 5), #13871 (minimum stake after rounding, item 7).
 
 ## Overview
 
@@ -19,7 +19,7 @@ item 4), #13857 (backtest exits after an entry within the candle, item 5).
 | 4 | SIGTERM can lose an order that was just placed | Bug | #13855, merged 2026-12-28 |
 | 5 | Backtest: an entry filled within a candle can be sold at that candle's open | Bug | #13857, merged 2026-12-29 |
 | 6 | Hyperliquid unified accounts: balance and wallet history are off | Bug | Builds on 3 |
-| 7 | Minimum stake falls below the exchange minimum after rounding | Bug | #13871, open |
+| 7 | Minimum stake falls below the exchange minimum after rounding | Bug | #13871, merged 2026-12-29 |
 | 8 | Candle refresh downloads the full history each time | Improvement | Needs new measurements |
 | 9 | Several position adjustments per backtest candle | Feature | Discuss first |
 | 10 | Several resting orders per trade | Feature, large | Discuss first (#10074) |
@@ -76,7 +76,7 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
 
 ## General improvements
 
-**7. Minimum stake falls below the exchange minimum after rounding** (#13871)
+**7. Minimum stake falls below the exchange minimum after rounding** (#13871, merged)
 - On `develop`, a pair at 790 USDC with a 0.01 amount step and a 10 USDC minimum gets a minimum stake of 10.50. The
   amount is cut to 0.01, so the order is worth 7.90 and the exchange refuses it.
 - The 1.5x stoploss reserve doesn't cover it either: 15 USDC is also cut to 0.01.
@@ -84,8 +84,9 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
   value of the smallest amount that reaches the exchange's minimum. No setting. Checks on existing positions stay as
   they are. In backtesting, a replaced order is checked at its new rate, as live does.
 - Fork: the same, behind `min_stake_round_to_step`.
-- PR opened 2026-12-28 without an issue. It asks whether always on is fine, or a setting is preferred. Stakes that would
+- PR opened 2026-12-28 without an issue. It is always on: xmatthias saw no point in a setting. Stakes that would
   need more than 30% are skipped, so backtests with small stakes can change.
+- Changed in review: the raised stake of a replaced order is checked against the available balance again.
 - The first CI run failed: hyperopt removes the ccxt objects, and the new minimum read the precision mode from them. Fixed
   with a second commit the same day. Before a PR, also run the backtesting and hyperopt steps of upstream's `ci.yml`.
 - Not in the PR (mentioned there): the "Min Stake" column of `list-pairs` still shows the plain minimum.
@@ -143,6 +144,6 @@ on the trades table. We don't use it ourselves yet, so it is low priority.
 
 1. **Bugs (items 1 to 7):** small, separate PRs, without an issue for the same change: xmatthias doesn't want both, as it
    splits the comments over two places. The finding, the checks and the fix go in the PR description.
-2. **Open now:** #13850 and #13871.
+2. **Open now:** #13850. No new PR until it is done.
 3. **Items 9 to 11:** one issue each, and no PR until the design is agreed.
 4. **Items 12 to 17:** a yes or no is enough. Whatever doesn't fit stays in the fork.

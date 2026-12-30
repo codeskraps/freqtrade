@@ -188,6 +188,12 @@ entry is covered because its kept stake is re-validated at the new price. Tests 
     objects before its workers start. Found by the CI of #13871, fixed 2026-12-28 in the same commit (`Exchange` keeps
     the precision mode from startup). Not in the images deployed that day; live, dry run and plain backtests keep the
     ccxt objects, so they don't need it.
+- Upstream: PR freqtrade/freqtrade#13871, merged 2026-12-29 (merge `c427952b8` on `develop`). At the first release that
+  contains it, drop the fork's minimum stake commits and take `min_stake_round_to_step` out of the bots' configs.
+- Different upstream: always on, no setting. The raised stake of a replaced backtest order goes through
+  `validate_stake_amount()` again, so it is also checked against the free balance (the stake of an unfilled first entry is
+  released first); the fork only has the 30% limit. `precisionMode` and `precision_mode_price` are attributes of `Exchange`, and
+  `Backtesting.precision_mode` is gone: later fork commits that use it have to read `self.exchange.precisionMode`.
 
 **3b, `stoploss = None`: done** (2026-12-09, commit `strategy: allow stoploss = None`). No config setting: the
 strategy opts in by setting `stoploss = None`, every numeric stoploss behaves as before. A trade without a stop has
