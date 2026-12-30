@@ -40,6 +40,8 @@ there as `bots:<path>`. The strategy is `bots:user_data/strategies/ladder_flip.p
 - Before the first push of a `pr/*` branch to `github`, run `/freqtrade_pre_pr`; before pushing review fixes,
   `/freqtrade_pre_pr delta` (a personal skill, not in this repo). It runs upstream's CI steps and fresh reviewers, and
   helps with the description.
+- Upstream, nothing is pushed or posted (branch, PR, description, comment, reply) before the user has reviewed the full diff
+  and the exact text, and said yes to it. A later change needs a new yes.
 - Items 1-3 of FORK.md may go upstream as pull requests, so write them in upstream's style (below) and keep each
   commit self-contained (code + tests + docs).
 
