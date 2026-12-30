@@ -557,7 +557,8 @@ Plan:
   `cache=False` calls (pairlists), the `since_ms` calls (funding fees). Needs an exchange that answers a `limit`
   without `since` with the newest candles. Upstream hooks: a few lines in `__init__`, `_build_coroutine` and
   `_async_get_candle_history`. Tests: `tests/exchange/test_ohlcv_partial_refresh.py`. Docs: `configuration.md`.
-  Upstream candidate (stock Freqtrade on Hyperliquid has the same bursts).
+  Not an upstream candidate for now: measured 2026-12-30 with ccxt's defaults, full refreshes of 25 pairs got no 429s, so
+  the weights above are not confirmed ([fork/UPSTREAM.md](fork/UPSTREAM.md) item 8). The 429s here came with the websocket off.
   Deployed 2026-12-11 (fork `5b13b6f58`, setting on): sats 12:45 UTC, the live bot 13:18 UTC. 429s only in the startup
   scan since (the live bot: none in 20 minutes over four refreshes, 45-106 an hour before); the meter's busiest minute 604
   (the live bot) and 802 (sats, 5m + 1h refresh), against ~2,600 before.
