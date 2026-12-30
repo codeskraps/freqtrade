@@ -216,6 +216,18 @@ def test_exchange_ws_enable_per_stream(default_conf, mocker, enable_ws, exp_ohlc
     assert can_use is (exp_ohlcv and exchange._exchange_ws is not None)
 
 
+@pytest.mark.parametrize("setting,margin", [({}, 20), ({"ws_ohlcv_expiry_margin": 300}, 300)])
+def test_exchange_ws_ohlcv_expiry_margin(default_conf, mocker, setting, margin):
+    ws_mock = mocker.patch("freqtrade.exchange.exchange.ExchangeWS")
+    default_conf["runmode"] = RunMode.DRY_RUN
+    default_conf["exchange"].update({"enable_ws": True, **setting})
+    default_conf["exchange"]["_ft_has_params"] = {"exchange_has_overrides": {"watchOHLCV": True}}
+
+    get_patched_exchange(mocker, default_conf)
+
+    assert ws_mock.call_args.kwargs["ohlcv_expiry_margin"] == margin
+
+
 def test_init_ccxt_kwargs(default_conf, mocker, caplog):
     mocker.patch(f"{EXMS}.reload_markets")
     mocker.patch(f"{EXMS}.validate_stakecurrency")

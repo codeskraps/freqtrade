@@ -343,6 +343,15 @@ class ExchangeConfig(_ConfigModel):
             "book crosses it at the moment the bot checks."
         ),
     )
+    ws_ohlcv_expiry_margin: int = Field(
+        default=20,
+        ge=0,
+        description=(
+            "Seconds on top of the timeframe before a pair whose candles were not requested"
+            " is dropped from the websocket. Raise it when a bot loop can take longer than "
+            "this."
+        ),
+    )
     use_public_trades: bool = Field(
         default=False,
         description=(

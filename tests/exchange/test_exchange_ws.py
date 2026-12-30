@@ -768,6 +768,33 @@ async def test_exchangews_watch_orderbook(mocker, time_machine, caplog):
         exchange_ws.cleanup()
 
 
+@pytest.mark.parametrize("margin,late_by,dropped", [(None, 19, 0), (None, 21, 2), (300, 299, 0)])
+def test_exchangews_ohlcv_expiry_margin(mocker, time_machine, margin, late_by, dropped):
+    """The first request of a late loop drops the other pairs, unless the margin covers it."""
+    mocker.patch("freqtrade.exchange.exchange_ws.ExchangeWS._start_forever", MagicMock())
+    mocker.patch("freqtrade.exchange.exchange_ws.asyncio.run_coroutine_threadsafe")
+    mocker.patch("freqtrade.exchange.exchange_ws.ExchangeWS._schedule_while_true", MagicMock())
+    mocker.patch("freqtrade.exchange.exchange_ws.ExchangeWS._wait_for_loop", return_value=True)
+    time_machine.move_to("2024-11-01 01:00:02 +00:00", tick=False)
+
+    kwargs = {} if margin is None else {"ohlcv_expiry_margin": margin}
+    exchange_ws = ExchangeWS(MagicMock(), MagicMock(), **kwargs)
+    exchange_ws._loop = MagicMock()
+    pairs = ["ETH/BTC", "XRP/BTC", "LTC/BTC"]
+    for pair in pairs:
+        exchange_ws.schedule_ohlcv(pair, "5m", CandleType.SPOT)
+    assert len(exchange_ws._klines_watching) == 3
+
+    time_machine.shift(timedelta(seconds=300 + late_by))
+    exchange_ws.schedule_ohlcv(pairs[0], "5m", CandleType.SPOT)
+    assert len(exchange_ws._klines_watching) == 3 - dropped
+
+    # A pair that's no longer traded is still dropped, only later.
+    time_machine.shift(timedelta(seconds=601))
+    exchange_ws.schedule_ohlcv(pairs[0], "5m", CandleType.SPOT)
+    assert exchange_ws._klines_watching == {(pairs[0], "5m", CandleType.SPOT)}
+
+
 def test_exchangews_ohlcv_stopped_task_exception(mocker, caplog):
     config = MagicMock()
     ccxt_object = MagicMock()

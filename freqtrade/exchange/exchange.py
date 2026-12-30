@@ -329,7 +329,10 @@ class Exchange(LoggingMixin):
         ):
             self._ws_async = self._init_ccxt(exchange_conf, False, ccxt_async_config)
             self._exchange_ws = ExchangeWS(
-                self._config, self._ws_async, self._ft_has["ws_orderbook_depth"]
+                self._config,
+                self._ws_async,
+                self._ft_has["ws_orderbook_depth"],
+                ohlcv_expiry_margin=exchange_conf.get("ws_ohlcv_expiry_margin", 20),
             )
 
         logger.info(f'Using Exchange "{self.name}"')

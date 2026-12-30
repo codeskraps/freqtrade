@@ -25,9 +25,15 @@ class ExchangeWS:
     ob_snapshot_timeout = 1.0
 
     def __init__(
-        self, config: Config, ccxt_object: ccxt.Exchange, orderbook_depth: int | None = None
+        self,
+        config: Config,
+        ccxt_object: ccxt.Exchange,
+        orderbook_depth: int | None = None,
+        ohlcv_expiry_margin: int = 20,
     ) -> None:
         self.config = config
+        # Seconds on top of the timeframe before a pair that's not requested is no longer watched.
+        self._ohlcv_expiry_margin = ohlcv_expiry_margin
         self._ccxt_object = ccxt_object
         self._orderbook_depth = orderbook_depth
         self._background_tasks: set[asyncio.Task] = set()
@@ -168,7 +174,8 @@ class ExchangeWS:
                 _, timeframe, _ = p
                 timeframe_s = timeframe_to_seconds(timeframe)
                 last_refresh = self._klines_last_request.get(p, 0)
-                if last_refresh > 0 and (dt_ts() - last_refresh) > ((timeframe_s + 20) * 1000):
+                expiry_ms = (timeframe_s + self._ohlcv_expiry_margin) * 1000
+                if last_refresh > 0 and (dt_ts() - last_refresh) > expiry_ms:
                     logger.info(f"Removing {p} from OHLCV watchlist.")
                     self._klines_watching.discard(p)
                     # Pop history to avoid getting stale data
