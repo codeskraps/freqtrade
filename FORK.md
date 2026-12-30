@@ -50,7 +50,7 @@ Two branches, two images, decided 2026-12-14 (user's call): the hedge stays out 
 | 4 | Hedge book: HYPE spot long + HYPE perp short, kept outside Freqtrade's trades | Fork + strategy | 1 to 1.5 weeks |
 | 5 | Backtest: several ladder adds per candle | Fork | Small, done |
 | 5 | Resting limit-order sets (entries, take-profits) | Fork | Large, done |
-| 5 | Resting order sets: diff reconcile, one open-orders poll, API meter, margin window, small candle refresh | Fork + strategy | Medium, fork part done |
+| 5 | Resting order sets: diff reconcile, one open-orders poll, API meter, margin window, small candle refresh, websocket margin | Fork + strategy | Medium, fork part done |
 | - | Shorts follow `can_short` in the API and force entries | Fork | Small, done |
 | - | Backtest speed: closed-trade profit as a running total | Fork | Small, done |
 | - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
@@ -562,6 +562,19 @@ Plan:
   Deployed 2026-12-11 (fork `5b13b6f58`, setting on): sats 12:45 UTC, the live bot 13:18 UTC. 429s only in the startup
   scan since (the live bot: none in 20 minutes over four refreshes, 45-106 an hour before); the meter's busiest minute 604
   (the live bot) and 802 (sats, 5m + 1h refresh), against ~2,600 before.
+  The "about 103" a request and "~2,600 against 1,200" above are estimates (one weight per 60 candles), and too high: on
+  2026-12-30 refusals began at about 155,000 candles in a clock minute, which this formula counts as some 3,200. So the
+  meter's candle weight compares minutes, it does not tell when 429s start. The setting is still needed: when the websocket
+  fails, all pairs refresh over REST at once, and 30 full requests are right at that limit.
+- **F. Websocket margin: done** (2026-12-30, commit `exchange: margin before an unrequested pair leaves the websocket
+  (ws_ohlcv_expiry_margin)`). Freqtrade drops a pair from the websocket when its candles were not requested for the
+  timeframe + 20 s. They are requested once per candle, by the loop, so a loop that starts more than 20 s later in its candle
+  than the one before drops all pairs at once, and their refresh goes to REST. Setting
+  `exchange.ws_ohlcv_expiry_margin` (seconds, default 20 as in stock). A pair kept longer cannot give old candles:
+  `_try_build_from_websocket` still wants the previous candle and an update within the last half candle. Tests in
+  `tests/exchange/test_exchange_ws.py` and `test_exchange.py`. Docs: `configuration.md`.
+  Sats, 30 pairs, 2026-12-30: 226 fallbacks and 197 removals an hour before; with 300 s, 18 and 0 over 30 minutes, in which
+  one gap between two loops (326 s) was over the stock limit. The rest are US stocks whose last websocket update was too old.
 - **Later, only if C shows a need: true batching.** One `create_orders` and one `cancel_orders_for_symbols` a loop
   for all pairs. Saves IP weight and round trips in bursts (startup, a new ladder, a pause cancelling everything),
   not address budget. Needs `execute_entry` / `execute_trade_exit` split into prepare, send and apply: large
