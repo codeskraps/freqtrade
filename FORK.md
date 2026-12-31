@@ -1,8 +1,8 @@
 # Freqtrade fork plan
 
 A fork of Freqtrade with the changes LadderFlip5k needs on Hyperliquid. Written 2026-12-07 from the Freqtrade
-2026.11 source (the `freqtradeorg/freqtrade:2026.11` image) and the live bot's database. Line numbers below are in
-Freqtrade 2026.11.
+2026.11 source (the `freqtradeorg/freqtrade:2026.11` image) and the live bot's database. On Freqtrade 2026.12
+since 2026-12-31; line numbers below are in Freqtrade 2026.12.
 
 The bots, strategies and configs live in a separate repo, the bots repo
 (private, local `~/Repos/freqtrade`). Paths written `bots:<path>` are in
@@ -10,7 +10,7 @@ that repo.
 
 Status (2026-12-09): items 1, 2, 3a, 3b, can-short, backtest speed, isolated margin, 5a and 5b done. Since 2026-12-14
 item 4 (the hedge) is built on its own branch, `codeskraps-hedge` ("Branches and images" below).
-Branch `codeskraps` off tag `2026.11`, pushed to `origin`. Dev venv,
+Branch `codeskraps` off tag `2026.12`, pushed to `origin`. Dev venv,
 test runner, image build and the sats test-bed procedure are in `CLAUDE.md` and `fork/`. The **sats dry run runs the
 fork image** (deploys in `bots:docs/SATS_SERVER.md`), and the live bot too since 2026-12-10
 (the live bot's server doc). Left: 4 (the hedge), and
@@ -46,23 +46,19 @@ Two branches, two images, decided 2026-12-14 (user's call): the hedge stays out 
 |---|---|---|---|
 | 1 | Graceful stop: adds keep running while paused, unfilled first entries are cancelled | Fork | Small, done |
 | 2 | Trade time counts from the first fill | Fork | Small, done |
-| 3 | No stoploss, and the minimum order rounded up to the size step | Fork | Small to medium |
+| 3 | No stoploss (the minimum order rounded up to the size step is upstream) | Fork | Small to medium, done |
 | 4 | Hedge book: HYPE spot long + HYPE perp short, kept outside Freqtrade's trades | Fork + strategy | 1 to 1.5 weeks |
 | 5 | Backtest: several ladder adds per candle | Fork | Small, done |
 | 5 | Resting limit-order sets (entries, take-profits) | Fork | Large, done |
 | 5 | Resting order sets: diff reconcile, one open-orders poll, API meter, margin window, small candle refresh, websocket margin | Fork + strategy | Medium, fork part done |
-| - | Shorts follow `can_short` in the API and force entries | Fork | Small, done |
-| - | Backtest speed: closed-trade profit as a running total | Fork | Small, done |
 | - | Crypto and HIP-3 in one top-N pairlist | Config + research | Config |
 | - | Add or remove margin of isolated positions | Fork | Medium, done |
-| - | API memory leak: GC thresholds (upstream #13815, trade mode), `/historic_balance` reflection | Fork | Small, done |
 | - | Orders not found by their id: look in the open orders | Fork | Small, done |
-| - | Hyperliquid fills summed as decimals (a float sum left coins on the exchange) | Fork (upstream bug) | Small, done |
 | - | A container stop finishes the running iteration (an order sent but not stored left a position) | Fork | Small, done |
-| - | Balance: margin held by open orders, dry-run wallet history of unfilled trades | Fork | Small, done |
+| - | Balance: margin held by open orders (#13850, open) | Fork | Small, done |
 | - | Balance of unified / portfolio margin Hyperliquid accounts | Fork | Small, done |
 | - | Dry run: limit orders fill on a price touch between checks | Fork | Small, done |
-| - | Backtest: no exit at the open of a candle whose entry filled after it | Fork (upstream bug) | Small, done |
+| - | Eight fixes of ours that Freqtrade 2026.12 has ("Upstream since 2026.12" below) | Upstream | Dropped from the fork |
 | - | Trade count shows more trades than wins + losses | FreqDroid | Small |
 | - | Spot and perps in one bot | Dropped | - |
 | - | Per-pair margin mode | Dropped (all isolated is fine) | - |
@@ -97,9 +93,9 @@ Want: stop opening new positions, keep managing the open ones, adds and trims in
 
 Today `/stopentry` (also `/pause`, `/stopbuy`; Telegram and the REST API) puts the bot in `PAUSED`:
 
-- New trades stop (`freqtradebot.py:358` enters only in `RUNNING`).
+- New trades stop (`freqtradebot.py:364` enters only in `RUNNING`).
 - **Adds are blocked**: `check_and_call_adjust_trade_position` returns before an add when paused
-  (`freqtradebot.py:972`). Trims and exits go on.
+  (`freqtradebot.py:974`). Trims and exits go on.
 - **Waiting first entries stay on the exchange and can still fill**: `manage_open_orders` runs in every state, so a
   resting first-entry limit can open a new position while paused.
 
@@ -107,7 +103,7 @@ Change, behind one setting (for example `graceful_pause: true`):
 
 - Allow adds while paused.
 - On pause, cancel the entry orders of trades with no fill yet (Freqtrade then deletes those trades, as it does for any
-  fully cancelled first entry, `freqtradebot.py:2121`). A partly filled first entry is a position and stays.
+  fully cancelled first entry, `freqtradebot.py:2122`). A partly filled first entry is a position and stays.
 
 `initial_state: "paused"` keeps the pause across restarts (the config schema allows `running`, `paused`, `stopped`).
 
@@ -126,8 +122,8 @@ custom data while the live bot runs stock Freqtrade; once both bots run the fork
 
 Want: a trade's age counts from its first fill, not from when its first limit order was placed.
 
-Today `open_date` is set when the trade is created, at order placement (`freqtradebot.py:1214`, backtesting
-`backtesting.py:1223`), and never moved. On the live bot the first fill came minutes to
+Today `open_date` is set when the trade is created, at order placement (`freqtradebot.py:1218`, backtesting
+`backtesting.py:1268`), and never moved. On the live bot the first fill came minutes to
 hours after the order was placed. LadderFlip already works around it for its own time exit (it stores `fill_ms` in
 the trade's custom data), but Freqtrade's ROI table, trade durations, `/status` and FreqUI count from placement.
 
@@ -139,21 +135,21 @@ in the orders table.
 
 Want: a strategy without a stoploss, where each trade decides whether it wants one.
 
-Today `stoploss` is a required strategy setting (`resolvers/strategy_resolver.py:61`), so LadderFlip sets
+Today `stoploss` is a required strategy setting (`resolvers/strategy_resolver.py:57`), so LadderFlip sets
 `stoploss = -0.99` as a placeholder and uses `custom_stoploss` for shorts only. The placeholder almost never triggers
 (the stop is divided by the leverage, so at 1x a long's stop sits at 1% of the entry price, and at higher leverage the
 liquidation price comes first). What it costs:
 
-- The minimum stake: Freqtrade adds a stoploss reserve of up to 1.5x (`exchange/exchange.py:1189`). This is why
+- The minimum stake: Freqtrade adds a stoploss reserve of up to 1.5x (`exchange/exchange.py:1187`). This is why
   LadderFlip has `NO_STOPLOSS_RESERVE`, which patches `get_min_pair_stake_amount` at startup.
 - FreqUI, `/status` and the reports show a -99% stop that is not real.
 - A stop check against that level runs every loop and every backtest candle.
 
 Change:
 
-- Allow `stoploss = None`. `Trade.adjust_stop_loss` already accepts `None` (`persistence/trade_model.py:855`).
+- Allow `stoploss = None`. `Trade.adjust_stop_loss` already accepts `None` (`persistence/trade_model.py:827`).
 - Skip the stop check when a trade has no stop. `ft_stoploss_reached` compares `trade.stop_loss` directly
-  (`strategy/interface.py:1635`); the liquidation check stays.
+  (`strategy/interface.py:1656`); the liquidation check stays.
 - `custom_stoploss` can still set a stop per trade.
 - With no stoploss the minimum stake uses only the 5% amount reserve.
 - Guard the other uses of the stoploss (about 18): minimum stakes on entry and cancel, stoploss re-initialisation at
@@ -164,36 +160,9 @@ Also in this step, the other half of the minimum order: round the minimum amount
 order is still worth $10 after rounding (today LadderFlip's `_exchange_min`, see `bots:CLAUDE.md`). After this step the
 startup patch and `_exchange_min` can go.
 
-**3a, minimum stake on the size step: done** (2026-12-09, commit `exchange: round the minimum stake up to the amount
-step`). Setting `"min_stake_round_to_step": true`. `Exchange._get_stake_amount_limit` raises the minimum stake to the
-value of the smallest amount on the step worth the usual minimum (cost limit x reserves), with a 1e-6 margin so
-`stake / price` cannot truncate a step down. Every min-stake caller gets it, backtests too, and a repriced resting
-entry is covered because its kept stake is re-validated at the new price. Tests in `tests/exchange/test_exchange.py`
-(`*_round_to_step*`). With it on, LadderFlip's `_exchange_min` can go; its +10% buffer is then Freqtrade's 5%
-`amount_reserve_percent`, at the order's own price. Deployed to sats 2026-12-09, the live bot 2026-12-10.
-- **Reworked 2026-12-28** (commit `exchange: round the minimum stake for entries only (min_stake_round_to_step)`;
-  deployed to sats and the live bot 2026-12-28), same setting, the version prepared for upstream (branch `pr/min-stake-rounding`, there
-  without a setting; [fork/UPSTREAM.md](fork/UPSTREAM.md) item 7). Replaces the description above where they differ:
-  - Only entries are rounded (`get_min_pair_stake_amount(..., for_entry=True)`: first entries, adds, resting and
-    replaced orders). The checks on what is left of a position use the plain minimum: with the rounded one, a rest of
-    exactly the smallest valid amount was a hair below it, so a partial exit or the cancel of a partly filled first
-    entry could be refused (found in the code, not seen on a bot).
-  - The exchange's own minimum is rounded up, not the minimum with the reserve, and the higher of that and the usual
-    minimum counts. An entry at the minimum stake can now be worth 10.00 to 10.50 after rounding; before it was
-    always at least 10.50.
-  - Backtesting: a replaced order (`adjust_order_price`) is checked against the minimum at its new rate, not at the
-    candle's open, and raised by at most 30%, as live.
-  - A strategy that wraps `get_min_pair_stake_amount` has to pass `for_entry` on (`**kwargs`).
-  - Hyperopt with the setting on crashed (`'NoneType' object has no attribute 'precisionMode'`): it removes the ccxt
-    objects before its workers start. Found by the CI of #13871, fixed 2026-12-28 in the same commit (`Exchange` keeps
-    the precision mode from startup). Not in the images deployed that day; live, dry run and plain backtests keep the
-    ccxt objects, so they don't need it.
-- Upstream: PR freqtrade/freqtrade#13871, merged 2026-12-29 (merge `c427952b8` on `develop`). At the first release that
-  contains it, drop the fork's minimum stake commits and take `min_stake_round_to_step` out of the bots' configs.
-- Different upstream: always on, no setting. The raised stake of a replaced backtest order goes through
-  `validate_stake_amount()` again, so it is also checked against the free balance (the stake of an unfilled first entry is
-  released first); the fork only has the 30% limit. `precisionMode` and `precision_mode_price` are attributes of `Exchange`, and
-  `Backtesting.precision_mode` is gone: later fork commits that use it have to read `self.exchange.precisionMode`.
+**3a, minimum stake on the size step: upstream since 2026.12** (#13871), always on, no setting; see "Upstream since
+2026.12". `min_stake_round_to_step` does nothing in Freqtrade any more, but LadderFlip still reads it: with it off or
+missing, its own `_exchange_min` raises orders too. Change the strategy before taking the key out of the bots' configs.
 
 **3b, `stoploss = None`: done** (2026-12-09, commit `strategy: allow stoploss = None`). No config setting: the
 strategy opts in by setting `stoploss = None`, every numeric stoploss behaves as before. A trade without a stop has
@@ -387,9 +356,9 @@ Today:
 
 - The trade model already keeps a list of orders (`Trade.open_orders`, `has_open_orders`), and
   `manage_open_orders` checks every open order for timeouts and price changes. Freqtrade marks this as planned:
-  `# TODO Remove to allow mul open orders` (`freqtradebot.py:940`).
+  `# TODO Remove to allow mul open orders` (`freqtradebot.py:942`).
 - **A new order cancels the others**: `execute_entry` and the exit path call `handle_similar_open_order`
-  (`freqtradebot.py:2104`), which cancels all open entry and exit orders when the new one differs.
+  (`freqtradebot.py:2105`), which cancels all open entry and exit orders when the new one differs.
 - `adjust_trade_position` returns one `(stake, tag)`; `adjust_entry_price` returns one price for one order.
 - The backtester fills only the latest open entry order per candle (`backtest_loop`, step 3,
   `select_order(entry_side, is_open=True)`), and assumes one open exit order.
@@ -596,45 +565,42 @@ the meter does not add candleSnapshot's extra weight per 60 candles returned, so
 Order: A, B, C in the fork (tests with the setting on and off, `fork/test.sh --docker`), then D in the strategy and
 a sats run with C on, then the address budget of the live bot checked against the meter's numbers before live.
 
-## Shorts follow can_short
+## Upstream since 2026.12
 
-Done (2026-12-09, commit `rpc: shorts follow the strategy's can_short`). On futures with `can_short = False`,
-`/show_config` reported `short_allowed: true` (it only checked the trading mode), so FreqUI and FreqDroid offered shorts,
-and a force entry with side short opened one, past the strategy. Now `short_allowed` is false for such a strategy
-(webserver mode, with no bot, keeps the trading-mode check), a short force entry is refused, and Telegram's `/help`
-lists `/forceshort` only when the strategy can short. No setting: stock behaviour here is a bug, and a good first
-upstream pull request. Tests in `tests/rpc/test_rpc_can_short.py`. Deployed to sats 2026-12-09, the live bot 2026-12-10.
+Freqtrade 2026.12 (tag `9680dfeb8`, 2026-12-31) contains these pull requests of ours. The fork's commits were dropped in the
+move, with their settings and tests, and upstream's reviewed code is used as is. The fork's versions are in the git
+history before the move (`71327c093`).
 
-Merged upstream 2026-12-12 (freqtrade/freqtrade#13812, merge `bd06b0c96` on `develop`), in a reviewed form that
-differs from the fork commit:
-
-| | Fork (`rpc: shorts follow the strategy's can_short ...`) | Upstream (`428aaae68` + `6c5a19560` by xmatthias) |
+| PR | What | Different from the fork's version |
 |---|---|---|
-| Short check | in `_force_entry_validations(pair, order_side)`, for every force entry | own `_force_entry_side_validations(is_short)`, **only for a new trade**: a force entry that adds to an open short passes (the Spot check moved there too) |
-| `_force_entry_validations` | signature unchanged | `order_side` argument removed |
-| Telegram `/show_config` | still the trading-mode check (`short_allowed` true) | passes `can_short` |
-| Telegram menu, `/forceshort` with no pair | `/forceshort` still in the command menu; pair buttons offered | hidden from the menu; refused with the message before the buttons |
-| Telegram `/help` | `/forceshort` hidden | same |
-| Tests, docs | `tests/rpc/test_rpc_can_short.py`; no docs | in `test_rpc.py`, `test_rpc_apiserver.py`, `test_rpc_telegram.py`; `docs/configuration.md`, `rest-api.md`, `telegram-usage.md` |
+| #13812 | Shorts follow `can_short` in the API and force entries | A force entry that adds to an open short passes; Telegram also hides `/forceshort` from its menu |
+| #13815 | GC thresholds: the API memory leak (every request left its trades behind, ~1.5 MB) | Trade mode only. Backtests, hyperopt and `webserver` keep the old thresholds |
+| #13818 | Backtest speed: closed-trade profit as a running total | None that shows |
+| #13837 | `/historic_balance` read without reflecting its table (~68 KB leaked a call) | None |
+| #13838 | Dry-run wallet history counts unfilled positions at their collateral | None |
+| #13851 | Hyperliquid fills summed as decimals (a float sum left coins on the exchange) | None |
+| #13857 | Backtest: no exit at the open of a candle whose entry filled after it | A position adjustment is also proposed at that entry price, not at the open |
+| #13871 | Minimum stake of entries rounded up to the amount step | Always on, no `min_stake_round_to_step`. The raised stake of a replaced backtest order is also checked against the free balance |
 
-On the first release tag that contains it (check with `git merge-base --is-ancestor bd06b0c96 <tag>`): drop the fork's
-feature commit and its FORK.md commit (`fork: shorts follow can_short`) in the rebase, delete
-`tests/rpc/test_rpc_can_short.py` with it, and keep upstream's code as is. Then re-check on sats, where LadderFlip has
-`can_short = False`: `/show_config` and FreqUI give `short_allowed: false`, a short force entry is refused, and
-Telegram hides `/forceshort`. The only behaviour change for the bots is the add-to-an-open-short case, which can't
-happen while `can_short = False`. The later fork commits in `rpc.py` / `telegram.py` (graceful pause, isolated margin,
-`/historic_balance`) touch other hunks, so they should rebase cleanly; check anyway.
+#13855 (a SIGTERM waits while an order is placed and saved) is in 2026.12 too, but the fork keeps `stop_after_loop`: see
+"A stop finishes the running iteration".
 
-## Backtest speed: closed-trade profit
+What the move changed in the fork's own commits:
+- The config schema is Pydantic now (`config_schema.py`: `FtConfig`, `ExchangeConfig`), so every setting is a `Field`.
+  `stoploss` accepts `null` there.
+- Telegram messages are HTML: the "Margin adjusted" and "Stoploss: None" lines use `_kv()`.
+- Backtester: a resting entry (`resting=True`) keeps its own requested rate and skips upstream's new stake check of
+  replaced orders: its stake is already checked at that rate. `Backtesting.precision_mode` is gone (`self.exchange.precisionMode`).
+- `execute_trade_exit`: the resting flag is set inside upstream's `with delay_sigterm:`, so it is stored with the order.
+- Upstream fixed exits that fill while they are being cancelled (`handle_cancel_exit`): they are booked as a regular
+  fill. The resting exits use the same function and get this too.
 
-Done (2026-12-09, commit `persistence: backtests read the closed-trade profit from a running total`). In backtests,
-`Trade.get_total_closed_profit()` summed every closed trade on each call, and `wallets.get_starting_balance()` calls it
-for every stake calculation: quadratic in the trade count (81% of a 7-year LadderFlip exit-research run, measured by
-the research session's `LFX._budget` workaround in `bots:user_data/strategies/ladder_flip_exit_research.py`, which can
-go once the research runs on the fork). Now a running total kept as trades close, with `sum()`'s compensated
-summation, so values are bit-identical (`tests/persistence/test_bt_total_profit.py`). Checked on LadderFlip5k
-2025-01-01..07-01: the same 1245 trades in every column, 254 s -> 246 s; the saving grows with the trade count (the
-stock sum costs 0.2 ms a call at 10k closed trades). No setting: results do not change. Upstream candidate.
+Checked: LadderFlip5kB30Up, 2026-08-01 to 2026-10-01, 2026.11 fork against 2026.12 fork: 414 trades, identical in dates,
+prices, sizes, exits and profit once the old one has `min_stake_round_to_step` on (the backtest config never set it;
+without it one first entry is a size step smaller). Calmar is about 5.2 times lower for the same trades (upstream fixed
+the formula): don't compare it with older results. A copy of the sats database opens unchanged, with the same schema.
+
+A strategy that wraps `get_min_pair_stake_amount` has to pass `for_entry` on (`**kwargs`).
 
 ## Crypto and HIP-3 in one pairlist
 
@@ -652,7 +618,7 @@ No fork. Freqtrade supports HIP-3 with `exchange.hip3_dexes`; the old trader, ho
 With `"swap"` in the list the bot trades main perps and xyz together, and VolumePairList (top 15 by 30-day volume)
 ranks both. Limits:
 
-- The whole bot must be isolated (`exchange/hyperliquid.py:124`). LadderFlip already is (1x isolated).
+- The whole bot must be isolated (`exchange/hyperliquid.py:125`). LadderFlip already is (1x isolated).
 - One stake currency per bot: dexes with other collateral than USDC are filtered out.
 - HYPE stays blacklisted (the hedge coin).
 - LadderFlip's research covers crypto only. HIP-3 coins need their own pre-registered test, and data is short
@@ -684,38 +650,6 @@ returns margin to add (> 0) or remove (< 0). Pieces:
 Tests: `tests/freqtradebot/test_isolated_margin.py`; docs: `docs/strategy-callbacks.md` ("Adjust isolated margin").
 Upstream: open an issue with this API before a pull request.
 
-## API memory leak
-
-Done (2026-12-12, commits `system: keep the older GC generations' thresholds` and `rpc: read the wallet history
-without reflecting its table`). The live bot's Freqtrade grew from ~400 MB to its 1.4 GB cap in under 3 hours on 2026-12-11
-and was OOM-killed, in steps during FreqDroid/FreqUI polling, flat with the apps closed (the live bot's server doc).
-- **GC thresholds (the cause).** `gc_set_threshold()` set `(50_000, 500, 1000)`: on Python 3.14 the older generations
-  were next to never collected, so reference cycles that outlived one young collection were never freed. Every API
-  request that loads trades with their orders (`/trades`, `/balance`, `/profit_all`, ...) left its Trade <-> Order
-  objects behind, ~1.5 MB a request with the live bot's 201 trades / 1,753 orders (`gc.collect()` freed all of them). Now
-  `(50_000, g1, g2)`, the older generations keep the defaults: 600 loads of the live bot's trades 1,169 MB -> ~340 MB (flat),
-  and faster than the defaults. Test `tests/test_gc_setup.py`.
-  Merged upstream 2026-12-13 (freqtrade/freqtrade#13815, merge `c8e9c5864` on `develop`), in **trade mode only**:
-  xmatthias kept `(50_000, 500, 1000)` for backtesting and hyperopt (faster there). Upstream:
-  `gc_set_threshold(live=args.get("command") == "trade")` in `main.py`; live calls `gc.set_threshold(50_000)`
-  (the other two keep their values), everything else as before; tests in `tests/test_main.py`. The fork commit
-  applies `(50_000, g1, g2)` to every command. On the first release tag that contains it (`git merge-base
-  --is-ancestor c8e9c5864 <tag>`): drop `system: keep the older GC generations' thresholds` in the rebase (it takes
-  `tests/test_gc_setup.py` with it), keep upstream's code, and keep this FORK.md commit (it also holds
-  `/historic_balance`). Both bots run `freqtrade trade`, so nothing changes for them: check on sats that memory stays
-  flat under FreqUI/FreqDroid polling. Backtests, hyperopt and `webserver` mode (FreqUI backtests) go back to
-  `(50_000, 500, 1000)`.
-- **`/historic_balance`.** `read_sql("wallet_history")` reflected the table on every call, ~68 KB kept per call. Now a
-  select on the model's table. Test `test_api_historic_balance_no_reflection`. Upstream has the same code: a pull
-  request candidate.
-- Checked by replaying the live bot's 14:00-14:45 API log (1,868 requests, FreqDroid + FreqUI, at 3x) against a dry run of
-  the live bot's config and a copy of its database in the fork image: 450 -> 1,276 MB before, 448 -> 508 MB (flat) after.
-  With a small database (20 trades) the replay did not grow either way: the leak scales with the trade history.
-- Deployed to sats and the live bot 2026-12-12 00:44/00:50 UTC (`58ad85557`), with the exchange websocket back on
-  (off since 2026-12-10 for a growth that was most likely this leak).
-- Not the cause: the message websocket (clients reading, frozen, reconnecting), `MALLOC_ARENA_MAX`, the exchange
-  websocket (off on the live bot since 2026-12-10, likely the same leak then).
-
 ## Orders not found by their id
 
 Done (2026-12-12, commit `exchange: look for an order not found by its id in the open orders`; deployed to sats and
@@ -734,20 +668,6 @@ the bot restarted.
   and the failure seen was on an open order. A closed order `orderStatus` does not find still fails as before.
 - `validate_poll_open_orders` checks both settings. Tests `tests/exchange/test_fetch_order_open_fallback.py`.
 
-## Hyperliquid fills summed as decimals
-
-Done (2026-12-22, commit `exchange: sum Hyperliquid fills as decimals`; deployed to sats and the live bot 2026-12-22). A bug in upstream's
-`Hyperliquid._adjust_hyperliquid_order` (upstream 7fea5ea24, "hyperliquid filled for partial orders"), no setting:
-Hyperliquid gives no average price, so Freqtrade fetches the order's fills, and if their sum is below ccxt's `filled`
-it takes the sum (for reduce-only orders capped by a smaller position). The sum was a float sum, so a complete order
-filled in parts could come out just below its size. On the live bot an add of 4.7 filled
-as 4.6 + 0.1 and was stored as 4.699999999999999; the trade held 7.9999..., its exit rounded that down to the
-0.1 step and sold 7.9 of the 8.0, and 0.1 stayed on the exchange untracked.
-- The fills are summed with `FtPrecise`, so 4.6 + 0.1 is 4.7 and only a genuinely smaller fill replaces `filled`.
-- `remaining` is calculated the same way (4.7 - 4.6 is 0.1; added 2026-12-24 after the upstream review; deployed to sats and the live bot 2026-12-28).
-- Test: `test_hyperliquid_fetch_order` (an order of 4.7 filled as 4.6 + 0.1). Upstream:
-  merged 2026-12-25 (freqtrade/freqtrade#13851, merge `0de5aca47` on `develop`).
-
 ## A stop finishes the running iteration
 
 Done (2026-12-22, commit `worker: a SIGTERM waits for the running iteration (stop_after_loop)`; deployed to sats and
@@ -765,14 +685,15 @@ and when the trade exited it sold only its own half of the position. The rest st
   `TemporaryError` retry wait), or after the iteration in `Worker.run`.
 - Stops at once as before: the setting off, a SIGTERM while the bot sleeps between iterations, a second SIGTERM, or a
   SIGTERM during start-up (no worker yet). Ctrl-C (SIGINT) is unchanged.
+- The first loop after a start can take minutes (waiting orders are replaced one by one): a stop then runs into the grace
+  period and is killed, seen in a local dry run 2026-12-31. A second SIGTERM avoids it.
 - Docker kills the container after `stop_grace_period` anyway: the bots' compose files give 90 s, which an iteration
   normally stays well under (start-up's pairlist scan runs before the worker loop, and a stop there exits at once).
 - Tests: `tests/freqtradebot/test_stop_after_loop.py` (including a real SIGTERM through `start_trading`).
-- Upstream: the bug was fixed another way (freqtrade/freqtrade#13855, merged 2026-12-28, merge `1f56aaaae` on `develop`;
-  issue #13854). A SIGTERM is held only while an order is being placed and saved (`util/delay_sigterm.py`, around entries,
-  exits and stoploss orders), always, with no setting; the rest of the iteration is still interrupted. When a release has
-  it, decide whether the fork's `stop_after_loop` still adds enough to keep. If it goes, take the setting out of the
-  bots' configs too.
+- Upstream since 2026.12 (#13855, `util/delay_sigterm.py`): a SIGTERM is held while an order is being placed and saved, always,
+  with no setting. **Decided 2026-12-31: `stop_after_loop` stays.** Upstream covers entries, exits and stoploss orders only,
+  not the hedge's own orders (`codeskraps-hedge`, `hedge/orders.py`) or margin changes (`add_margin` / `reduce_margin`), and
+  it still cuts an iteration between two orders. Without the setting, the SIGTERM handler is upstream's.
 
 ## Dry run: limit orders fill on a price touch
 
@@ -798,25 +719,14 @@ fill on the candle's low, so the dry run filled less than both.
 
 ## Backtest: exits after an entry within the candle
 
-Done (2026-12-24, commits `optimize: don't exit at open after an entry filled within the candle` and `optimize: margin
-and resting exit callbacks see the entry price in its candle`). An upstream bug, no setting; backtesting only, so there
-is nothing to deploy to the bots. A limit entry or add below the open (above, for shorts) fills after the candle opened,
-but the exit checks of that candle still ran at its open, so a trade could sell at a price from before its entry.
-- `Backtesting._get_current_rate`: the open, or the worst price of the entries that filled in this candle if that is
-  worse for an exit. Used by exit signals, `custom_exit`, `adjust_trade_position` and, in the fork's second commit,
-  `adjust_isolated_margin` and `resting_exit_orders`. Fills of resting entry orders already counted from the next
-  candle on.
-- LadderFlip: its target exits avoid this since 2026-12-09 (`_closed_after_last_fill` in the strategy); the same-candle
-  `cetp_exit` cases (68 of 18,385 trades in the corrected LFX_base, -$527) did not. Stored backtests are not re-run and keep that part.
+The fix is upstream since 2026.12 (#13857, `Backtesting._get_current_rate`: the open, or the price of an entry that filled in
+this candle if that is worse for an exit). The fork adds one commit, `optimize: margin and resting exit callbacks see the
+entry price in its candle`: `adjust_isolated_margin` and `resting_exit_orders` get the same rate.
 - Left: ROI exits, and resting take-profits placed in the candle a stock entry filled in, can still use a high from
   before the entry.
-- Upstream: issue freqtrade/freqtrade#13856, PR #13857, merged 2026-12-29 (merge `c6e9dea47` on `develop`). At the
-  first release that contains it, drop the first commit only; the second needs `_get_current_rate` (same name upstream).
-- Different upstream: open orders are recognised by `order.ft_is_open`, and the order of a position adjustment is also
-  proposed at `_get_current_rate` (`_enter_trade`), not at the open. The fork still proposes it at the open, so an add in
-  the candle of an entry can get another price after the move: compare a LadderFlip backtest before and after.
-- Tests: `test_backtest_detail.py` (tc60-62), `test_backtesting_adjust_position.py`,
-  `test_backtest_resting_exit_orders.py`, `test_isolated_margin.py`.
+- LadderFlip: stored backtests from before 2026-12-24 have some same-candle `cetp_exit` cases (68 of 18,385 trades in the
+  corrected LFX_base, -$527) and are not re-run.
+- Tests: `test_backtest_resting_exit_orders.py`, `test_isolated_margin.py`.
 
 ## Trade count vs wins and losses (FreqDroid)
 
@@ -825,14 +735,11 @@ only waiting limit orders. `/profit`'s `trade_count` includes open trades; a ful
 so it is not counted; a trade closed at exactly 0 counts as a win. `/profit` already returns `closed_trade_count`:
 FreqDroid should show W/L/open from it.
 
-## Balance: open-order margin and the dry-run wallet history
+## Balance: open-order margin and unified accounts
 
-Done (2026-12-14, commits `wallets: wallet history counts unfilled dry-run positions at their collateral` and
-`rpc: futures balance counts the margin held by open orders`; deployed to sats and the live bot 2026-12-14
-10:05/10:17 UTC in `f54b40a6a`). Two ways the shown balance was too low with resting
-ladders. Upstream has the same code in both places. The wallet history fix was merged upstream 2026-12-24
-(freqtrade/freqtrade#13838, merge `98b7264b6` on `develop`); the balance fix is open as freqtrade/freqtrade#13850
-(branch `pr/balance-order-margin`).
+Done (2026-12-14, commit `rpc: futures balance counts the margin held by open orders`; deployed to sats and the live bot
+2026-12-14). The shown balance was too low with resting ladders. Open upstream as freqtrade/freqtrade#13850 (branch
+`pr/balance-order-margin`), in another form; the fork keeps its own version until that is merged.
 - **Futures `/balance`** (FreqUI balance panel, bot comparison "Balance", the starting-capital %): the stake currency
   counted only `free`, and positions add their collateral + PnL. Margin the exchange holds for open, unfilled
   orders was in neither. For example, with a total of 4,000 and a hold of 1,000 (resting entries,
@@ -841,11 +748,6 @@ ladders. Upstream has the same code in both places. The wallet history fix was m
   exchange that leaves positions out of `used`, or a proxy coin with only `free` (Binance BNFCR), shows what it did.
   Tests `test_rpc_balance_futures_open_orders`; `test_rpc_balance_futures` had an impossible wallet (used 1,000,
   total 0), now consistent.
-- **Dry-run wallet history** (FreqUI wallet chart, daily at 00:07): `_update_dry` makes every open trade a position,
-  also those with nothing filled. The snapshot took their collateral off the stake row and valued the position at
-  `rate * 0 = 0` (negative with leverage), so each pending ladder dropped its stake. Sats 2026-12-14: 9,729.52 =
-  10,016.47 - 286.95 (20 unfilled trades). Now a position with no size counts at its collateral, as `/balance`
-  already did. Test `test_record_wallet_state_unfilled_position`. Snapshots already stored stay as they were.
 - **Unified and portfolio margin accounts on Hyperliquid** (2026-12-15, commit `rpc: balance of unified Hyperliquid
   accounts adds up to the account's equity`; on the live bot since 2026-12-15 11:19 UTC in
   `freqtrade-fork-hedge:76bdfbcf0`; not on sats, a dry run never reads this). Their USDC `total` is everything on the perp side:

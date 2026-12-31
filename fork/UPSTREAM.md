@@ -1,13 +1,14 @@
 # Changes we could send to Freqtrade
 
-These changes run in a fork based on 2026.11. Most came from running a strategy with many resting limit orders and
+These changes run in a fork based on 2026.12 (2026.11 until 2026-12-31). Most came from running a strategy with many resting limit orders and
 position adjustments on Hyperliquid futures. Bugs were checked against `develop` at `1d01198bf` (2026-12-24).
 
 Prepared with AI help (Claude), as was the code.
 
 **Merged so far:** #13812 (`can_short`), #13815 (GC thresholds), #13818 (backtest slowdown), #13837 (wallet history
 reflection), #13838 (dry-run wallet history, item 1), #13851 (Hyperliquid partial fills, item 2), #13855 (stop while placing an order,
-item 4), #13857 (backtest exits after an entry within the candle, item 5), #13871 (minimum stake after rounding, item 7).
+item 4), #13857 (backtest exits after an entry within the candle, item 5), #13871 (minimum stake after rounding, item 7). All of them are in release 2026.12,
+and the fork uses upstream's versions.
 
 ## Overview
 
@@ -21,6 +22,7 @@ item 4), #13857 (backtest exits after an entry within the candle, item 5), #1387
 | 6 | Hyperliquid unified accounts: balance and wallet history are off | Bug | Builds on 3 |
 | 7 | Minimum stake falls below the exchange minimum after rounding | Bug | #13871, merged 2026-12-29 |
 | 8 | Hyperliquid: the first candle download runs into the rate limit | Bug | Confirmed on `develop`, fix to be chosen |
+| 18 | Candle websocket: pairs are dropped when the bot's loops start late | Bug | Seen on 2026.11, same code on `develop`, not reproduced there yet |
 | 9 | Several position adjustments per backtest candle | Feature | Discuss first |
 | 10 | Several resting orders per trade | Feature, large | Discuss first (#10074) |
 | 11 | Add or remove margin on isolated positions | Feature | Discuss first |
@@ -56,7 +58,8 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
   and left an untracked position.
 - Fork: the bot finishes the running iteration first, and a second SIGTERM stops it at once. This is behind a setting,
   `stop_after_loop`.
-- Merged in another form: the stop is held only while an order is being placed and saved, with no setting.
+- Merged in another form: the stop is held only while an order is being placed and saved, with no setting. The fork keeps its
+  setting for orders and margin changes upstream's version doesn't cover.
 
 **5. Backtest: an entry filled within a candle can be sold at that candle's open** (#13856, #13857, merged)
 - After a limit entry (or an add) fills below the open, `custom_exit` is still checked at the same candle's open. The
@@ -83,7 +86,6 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
 - Fix (branch `pr/min-stake-rounding`, rebased on `develop` 2026-12-28): the minimum stake of entries is at least the
   value of the smallest amount that reaches the exchange's minimum. No setting. Checks on existing positions stay as
   they are. In backtesting, a replaced order is checked at its new rate, as live does.
-- Fork: the same, behind `min_stake_round_to_step`.
 - PR opened 2026-12-28 without an issue. It is always on: xmatthias saw no point in a setting. Stakes that would
   need more than 30% are skipped, so backtests with small stakes can change.
 - Changed in review: the raised stake of a replaced order is checked against the available balance again.
@@ -108,6 +110,18 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
   closed unmerged (ccxt/ccxt#29454).
 - Refreshing a cached pair also asks for the full limit. That alone was no problem in a test: 25 full refreshes got no 429s and
   took 6.2 s, 25 small ones 5.0 s. The fork asks only for the missing candles, behind `ohlcv_partial_refresh`.
+
+**18. Candle websocket: pairs are dropped when the bot's loops start late**
+- `ExchangeWS.cleanup_expired` removes a pair when its candles were not requested for the timeframe plus 20 s. The bot asks
+  for them once per candle, in its loop. When one loop starts more than 20 s later in its candle than the loop before,
+  all pairs expire at once, their cached candles are deleted, and the refresh goes to REST. The websocket is then
+  subscribed again, and the same can happen at the next candle.
+- Seen 2026-12-30 on a dry-run bot with 30 pairs on 5m and loops that can take over a minute: 197 removals and 226 REST
+  fallbacks in one hour. With 300 s instead of 20 s: none and 18 in 30 minutes (one loop gap in that time was over the stock
+  limit).
+- Same code on `develop` at `885588ad4` (2026-12-31). Before a PR: reproduce it there with a short script.
+- Possible fix: a larger margin, for example one more candle. Old data can't be used by this: `_try_build_from_websocket`
+  still wants the previous candle and a recent update. Fork: `exchange.ws_ohlcv_expiry_margin`, default 20.
 
 ## Features to discuss first
 
@@ -148,7 +162,7 @@ on the trades table. We don't use it ourselves yet, so it is low priority.
 
 ## Possible way of working
 
-1. **Bugs (items 1 to 7):** small, separate PRs, without an issue for the same change: xmatthias doesn't want both, as it
+1. **Bugs (items 1 to 8, and 18):** small, separate PRs, without an issue for the same change: xmatthias doesn't want both, as it
    splits the comments over two places. The finding, the checks and the fix go in the PR description.
 2. **Open now:** #13850. No new PR until it is done.
 3. **Items 9 to 11:** one issue each, and no PR until the design is agreed.

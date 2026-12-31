@@ -16,7 +16,7 @@ there as `bots:<path>`. The strategy is `bots:user_data/strategies/ladder_flip.p
 | `upstream` | `https://github.com/freqtrade/freqtrade.git` | fetch tags and releases only (push URL is `DISABLED`) |
 | `github` | `https://github.com/codeskraps/freqtrade.git` (public GitHub fork) | the public copy of `codeskraps`, and the branches of upstream pull requests |
 
-- Branch **`codeskraps`**, based on an upstream release **tag** (now `2026.11`), not on `develop`. It is a short stack
+- Branch **`codeskraps`**, based on an upstream release **tag** (now `2026.12`), not on `develop`. It is a short stack
   of commits: the fork setup (FORK.md, this file, `fork/`), then **one commit per feature**.
 - Branch **`codeskraps-hedge`** = `codeskraps` + the hedge book commits (FORK.md item 4). Fork changes go into
   `codeskraps` only, then `fork/sync-hedge.sh` rebases the hedge commits onto it. Each branch builds its own image
@@ -91,7 +91,7 @@ the feature in FORK.md as "upstream since <tag>".
 - Tests: `fork/test.sh` (whole suite, ~1.5 min, 8+ workers) or `fork/test.sh tests/freqtradebot -k pause`.
   `fork/test.sh --docker [args]` runs them inside the official image of the base tag (the deploy dependencies);
   run it before pushing a feature. Skipped in both: `tests/freqai`, `tests/exchange_online`, pip-audit.
-  Baseline on 2026.11: 4766 passed, 20 skipped. `--docker` has its own baseline, failing on stock code too:
+  Baseline on 2026.12: 5162 passed, 20 skipped (hedge branch: 5203). `--docker` has its own baseline, failing on stock code too:
   `test_api_run`, `test_startup_time`, `test_create_userdata_dir_and_chown`, `tests/test_plotting.py` (the image has
   no plot packages), plus one API-server test that errors at random per run. Compare against `git stash` before
   blaming a change.
@@ -115,7 +115,7 @@ Deploying a fork build: commit (and push), then `fork/deploy-sats.sh`, which cop
 the server and builds the image there. It does not restart the bot. Back up the DB first (fork features may add columns
 or tables), and check `/freqtrade/FORK_REV` in the container afterwards.
 
-## Code map for the plan (Freqtrade 2026.11)
+## Code map for the plan (Freqtrade 2026.12)
 
 | Area | File |
 |---|---|
