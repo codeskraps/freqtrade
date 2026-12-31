@@ -100,7 +100,9 @@ Each entry order that has not filled yet lowers the recorded total by its stake.
 - In our tests the errors started after about 155,000 candles in a clock minute, some 31 requests of 5,000. ccxt counts
   a candle request as 4 whatever its size, so its rate limiter lets this through. Hyperliquid's docs give 20 plus an
   extra weight per 60 candles, without saying how much.
-- Workaround without code: `exchange._ft_has_params` with `ohlcv_candle_limit_per_timeframe`.
+- Workaround without code: `exchange._ft_has_params` with `ohlcv_candle_limit` (and `ohlcv_candle_limit_per_timeframe` for 1d).
+  Not a 1h value per timeframe: it also replaces `funding_fee_candle_limit` (500, the most Hyperliquid returns), so positions
+  open longer than 500 hours miss funding.
 - Possible fixes: a lower candle limit for Hyperliquid (it also caps `startup_candle_count`), or a cost in ccxt that
   depends on the number of candles (no errors, but a slower start). An earlier ccxt pull request for a higher fixed cost was
   closed unmerged (ccxt/ccxt#29454).
